@@ -55,7 +55,8 @@ export function initMap(openHouse) {
   loadHouses();
 
   // Ask for the location right away and center on it; if refused, the map stays on the default view.
-  locate({ quiet: true, zoom: 14 });
+  // Not when a house (opened from a shared link) or the new-house picker is on screen by then.
+  locate({ quiet: true, zoom: 14, fly: () => ['/', '/mapa', '/lista'].includes(location.pathname) });
 }
 
 export function getMap() {
@@ -154,7 +155,7 @@ export function locate({ fly = true, zoom = 15, quiet = false } = {}) {
         } else {
           userMarker.setLatLng([here.lat, here.lng]);
         }
-        if (fly) map.flyTo([here.lat, here.lng], Math.max(map.getZoom(), zoom), { duration: 0.8 });
+        if (typeof fly === 'function' ? fly() : fly) map.flyTo([here.lat, here.lng], Math.max(map.getZoom(), zoom), { duration: 0.8 });
         listeners.forEach((fn) => fn());
         resolve(here);
       },
