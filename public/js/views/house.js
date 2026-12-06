@@ -149,7 +149,7 @@ function openViewer(photos, start, house, reload) {
               preload: 'none',
               'aria-label': `Vídeo ${index + 1} de ${house.title}`,
             })
-          : h('img', { src: photoUrl(photo.id), alt: `Foto ${index + 1} de ${house.title}`, loading: 'lazy', decoding: 'async' }),
+          : h('div', { class: 'viewer-zoom' }, h('img', { src: photoUrl(photo.id), alt: `Foto ${index + 1} de ${house.title}`, loading: 'lazy', decoding: 'async' })),
         h(
           'figcaption',
           {},
@@ -167,12 +167,179 @@ function openViewer(photos, start, house, reload) {
     h('button', { type: 'button', class: 'icon-button viewer-close', 'aria-label': 'Fechar', onclick: dismissViewer }, icon('close')),
     track,
   );
+  for (const img of track.querySelectorAll('.viewer-zoom img')) makeZoomable(img, track);
   viewer.hidden = false;
   document.addEventListener('keydown', onViewerKey);
   // Its own history entry: the phone's back button closes the viewer instead of the page.
   history.pushState({ fromApp: true, viewer: true }, '', location.pathname);
   requestAnimationFrame(() => {
     track.scrollLeft = start * track.clientWidth;
+  });
+}
+
+const MAX_ZOOM = 4;
+const TAP_ZOOM = 2.5;
+
+/**
+ * Pinch, double-tap, wheel and drag zoom on one photo, without zooming the page.
+ * While a photo is zoomed in, the track stops sliding so a drag pans the photo.
+ */
+function makeZoomable(img, track) {
+  let scale = 1;
+  let x = 0;
+  let y = 0;
+  let gesture = null;
+  let lastTap = null;
+
+  const apply = (animate = false) => {
+    img.style.transition = animate ? 'transform 0.2s ease' : '';
+    img.style.transform = scale === 1 ? '' : `translate(${x}px, ${y}px) scale(${scale})`;
+    img.classList.toggle('zoomed', scale > 1);
+    track.classList.toggle('zoomed', scale > 1);
+  };
+  const clamp = () => {
+    const maxX = ((scale - 1) * img.clientWidth) / 2;
+    const maxY = ((scale - 1) * img.clientHeight) / 2;
+    x = Math.min(maxX, Math.max(-maxX, x));
+    y = Math.min(maxY, Math.max(-maxY, y));
+  };
+  // The photo's centre on screen without the pan.
+  const centre = () => {
+    const r = img.getBoundingClientRect();
+    return { cx: r.left + r.width / 2 - x, cy: r.top + r.height / 2 - y };
+  };
+  // Zooms to `next` keeping the screen point (px, py) under the finger.
+  const zoomAt = (next, px, py, base = { scale, x, y, ...centre() }) => {
+    const target = Math.min(MAX_ZOOM, Math.max(1, next));
+    const k = target / base.scale;
+    const dx = px - base.cx;
+    const dy = py - base.cy;
+    scale = target;
+    x = dx - k * (dx - base.x);
+    y = dy - k * (dy - base.y);
+  };
+  const settle = () => {
+    if (scale < 1.05) scale = 1;
+    if (scale === 1) x = y = 0;
+    clamp();
+    apply(true);
+  };
+  const toggle = (px, py) => {
+    if (scale > 1) {
+      scale = 1;
+      x = y = 0;
+    } else {
+      zoomAt(TAP_ZOOM, px, py);
+      clamp();
+    }
+    apply(true);
+  };
+
+  const pinchStart = (touches) => {
+    const [a, b] = touches;
+    gesture = {
+      kind: 'pinch',
+      dist: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) || 1,
+      mx: (a.clientX + b.clientX) / 2,
+      my: (a.clientY + b.clientY) / 2,
+      base: { scale, x, y, ...centre() },
+    };
+  };
+  const panStart = (touch) => {
+    gesture = { kind: 'pan', sx: touch.clientX, sy: touch.clientY, x0: x, y0: y, at: Date.now(), moved: false };
+  };
+
+  img.addEventListener('touchstart', (event) => {
+    if (event.touches.length >= 2) {
+      event.preventDefault();
+      pinchStart(event.touches);
+    } else panStart(event.touches[0]);
+  }, { passive: false });
+
+  img.addEventListener('touchmove', (event) => {
+    if (!gesture) return;
+    const t = event.touches;
+    if (gesture.kind === 'pinch' && t.length >= 2) {
+      if (event.cancelable) event.preventDefault();
+      const dist = Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+      const mx = (t[0].clientX + t[1].clientX) / 2;
+      const my = (t[0].clientY + t[1].clientY) / 2;
+      zoomAt((gesture.base.scale * dist) / gesture.dist, gesture.mx, gesture.my, gesture.base);
+      x += mx - gesture.mx;
+      y += my - gesture.my;
+      apply();
+    } else if (gesture.kind === 'pan') {
+      const dx = t[0].clientX - gesture.sx;
+      const dy = t[0].clientY - gesture.sy;
+      if (Math.hypot(dx, dy) > 10) gesture.moved = true;
+      // At normal size the drag belongs to the track (next or previous photo).
+      if (scale === 1) return;
+      if (event.cancelable) event.preventDefault();
+      x = gesture.x0 + dx;
+      y = gesture.y0 + dy;
+      clamp();
+      apply();
+    }
+  }, { passive: false });
+
+  img.addEventListener('touchend', (event) => {
+    if (!gesture) return;
+    if (event.touches.length === 1) {
+      // One finger left after a pinch keeps panning.
+      panStart(event.touches[0]);
+      gesture.moved = true;
+      return;
+    }
+    if (event.touches.length > 1) return;
+    const done = gesture;
+    gesture = null;
+    if (done.kind === 'pinch') {
+      settle();
+      return;
+    }
+    const touch = event.changedTouches[0];
+    const tap = !done.moved && Date.now() - done.at < 300;
+    if (tap && lastTap && Date.now() - lastTap.at < 320 && Math.hypot(touch.clientX - lastTap.x, touch.clientY - lastTap.y) < 40) {
+      event.preventDefault();
+      lastTap = null;
+      toggle(touch.clientX, touch.clientY);
+      return;
+    }
+    lastTap = tap ? { at: Date.now(), x: touch.clientX, y: touch.clientY } : null;
+    if (scale > 1) settle();
+  });
+  img.addEventListener('touchcancel', () => {
+    gesture = null;
+    settle();
+  });
+
+  // Mouse and trackpad.
+  img.addEventListener('dblclick', (event) => toggle(event.clientX, event.clientY));
+  img.addEventListener('wheel', (event) => {
+    event.preventDefault();
+    zoomAt(scale * Math.exp(-event.deltaY * 0.002), event.clientX, event.clientY);
+    if (scale < 1.05) scale = 1;
+    if (scale === 1) x = y = 0;
+    clamp();
+    apply();
+  }, { passive: false });
+  img.addEventListener('mousedown', (event) => {
+    if (scale === 1 || event.button !== 0) return;
+    event.preventDefault();
+    const sx = event.clientX - x;
+    const sy = event.clientY - y;
+    const move = (e) => {
+      x = e.clientX - sx;
+      y = e.clientY - sy;
+      clamp();
+      apply();
+    };
+    const up = () => {
+      window.removeEventListener('mousemove', move);
+      window.removeEventListener('mouseup', up);
+    };
+    window.addEventListener('mousemove', move);
+    window.addEventListener('mouseup', up);
   });
 }
 

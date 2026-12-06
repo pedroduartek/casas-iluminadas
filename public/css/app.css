@@ -70,6 +70,11 @@
   box-sizing: border-box;
 }
 
+/* No pinch or double-tap zoom of the page; the map and the photo viewer zoom on their own. */
+html {
+  touch-action: pan-x pan-y;
+}
+
 html,
 body {
   margin: 0;
@@ -763,12 +768,38 @@ body.picking #map {
   scroll-snap-stop: always;
 }
 
-.viewer-slide img,
 .viewer-slide video {
   flex: 1;
   min-height: 0;
   width: 100%;
   object-fit: contain;
+}
+
+/* The photo zooms inside its own box; the page itself never zooms. */
+.viewer-zoom {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+}
+
+.viewer-zoom img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  transform-origin: center;
+  touch-action: pan-x;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+
+.viewer-zoom img.zoomed {
+  touch-action: none;
+  cursor: grab;
+}
+
+.viewer-track.zoomed {
+  overflow-x: hidden;
 }
 
 .viewer-slide figcaption {
