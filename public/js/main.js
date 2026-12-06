@@ -114,7 +114,8 @@ window.addEventListener('app:navigate', (event) => {
 });
 
 document.getElementById('locate-button').addEventListener('click', () => {
-  locate();
+  // Picking a house's place needs the street, so zoom in close.
+  locate(document.body.classList.contains('picking') ? { zoom: 18 } : undefined);
 });
 
 // The top bar grows or shrinks between views; the map learns its final size once that ends.

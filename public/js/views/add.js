@@ -34,7 +34,6 @@ function pickLocation(panel, close) {
   const hint = document.getElementById('picker-hint');
   const confirm = document.getElementById('picker-confirm');
   const cancel = document.getElementById('picker-cancel');
-  const locateButton = document.getElementById('picker-locate');
 
   const update = () => {
     const precise = map.getZoom() >= MIN_ZOOM;
@@ -58,11 +57,9 @@ function pickLocation(panel, close) {
     draft = null;
     close();
   };
-  const onLocate = () => locate({ zoom: 18 });
 
   confirm.addEventListener('click', onConfirm);
   cancel.addEventListener('click', onCancel);
-  locateButton.addEventListener('click', onLocate);
   map.on('zoomend', update);
   update();
   // Most houses are registered on the spot: start zoomed in on where the person is.
@@ -73,7 +70,6 @@ function pickLocation(panel, close) {
     document.body.classList.remove('picking');
     confirm.removeEventListener('click', onConfirm);
     cancel.removeEventListener('click', onCancel);
-    locateButton.removeEventListener('click', onLocate);
     map.off('zoomend', update);
   }
   return cleanup;

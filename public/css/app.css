@@ -1784,16 +1784,22 @@ html[data-season='halloween'] .home-section h2::after {
   background: var(--surface-2);
 }
 
-body[data-view='home'] .map-fab,
-body.picking .map-fab {
+body[data-view='home'] .map-fab {
   display: none;
 }
 
 @media (max-width: 759px) {
   /* On phones the open sheet covers the bottom of the map. */
-  body[data-view='panel'] .map-fab {
+  body[data-view='panel']:not(.picking) .map-fab {
     display: none;
   }
+}
+
+/* While picking a place it sits at the top right, clear of the hint card. */
+body.picking .map-fab {
+  top: calc(var(--topbar) + var(--safe-top) + 44px);
+  bottom: auto;
+  right: 12px;
 }
 
 @media (min-width: 760px) {
