@@ -1,9 +1,9 @@
-import { navigationLink, pickMedia, reportDialog, RULES_TEXT, shareHouse } from '../actions.js';
+import { navigationLink, pickMedia, reportDialog, reviewMedia, RULES_TEXT, shareHouse } from '../actions.js';
 import { api, photoUrl } from '../api.js';
 import { appendPhotos } from '../images.js';
 import { focusHouse, upsertHouse } from '../map.js';
 import { getTurnstileToken } from '../turnstile.js';
-import { confirmDialog, fill, formatDate, h, icon, starsRow, storageGet, storageSet, toast } from '../ui.js';
+import { fill, formatDate, h, icon, starsRow, storageGet, storageSet, toast } from '../ui.js';
 
 function deviceId() {
   let id = storageGet('deviceId', null);
@@ -301,12 +301,11 @@ function commentsBlock(house, comments, reload) {
 async function addPhotosFlow(house, reload) {
   const photos = await pickMedia(5);
   if (photos.length === 0) return;
-  const ok = await confirmDialog({
-    title: photos.length === 1 ? 'Publicar?' : `Publicar estes ${photos.length}?`,
-    message: RULES_TEXT,
-    confirmLabel: 'Aceito e publico',
-  });
-  if (!ok) return;
+  const ok = await reviewMedia(photos, { title: 'Rever antes de publicar', message: RULES_TEXT, confirmLabel: 'Aceito e publico' });
+  if (!ok) {
+    photos.forEach((p) => URL.revokeObjectURL(p.preview));
+    return;
+  }
   toast('A enviar…');
   try {
     const turnstileToken = await getTurnstileToken('add_photos');

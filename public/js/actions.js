@@ -4,7 +4,7 @@ import { cameraAvailable, openCamera } from './camera.js';
 import { preparePhoto } from './images.js';
 import { getTurnstileToken } from './turnstile.js';
 import { textFor } from './season.js';
-import { h, icon, openDialog, toast } from './ui.js';
+import { fill, h, icon, openDialog, toast } from './ui.js';
 
 const reasons = (season) => [
   ['inappropriate', 'Conteúdo impróprio ou ofensivo'],
@@ -81,6 +81,89 @@ export async function pickMedia(max) {
   if (choice === 'camera') return openCamera(max);
   if (choice === 'gallery') return pickPhotos(max);
   return [];
+}
+
+/**
+ * Shows picked photos and clips large, with thumbnails to switch and a button to drop one.
+ * Removes dropped items from `items` (and frees their previews). With `confirmLabel` it asks to
+ * publish and resolves true or false; without, it is a viewer with a close button.
+ */
+export function reviewMedia(items, { start = 0, title = 'As tuas fotos', message = '', confirmLabel = '' } = {}) {
+  const urls = new Map();
+  const fullUrl = (item) => {
+    if (!urls.has(item)) urls.set(item, URL.createObjectURL(item.full));
+    return urls.get(item);
+  };
+  let index = Math.min(start, items.length - 1);
+
+  return openDialog((close) => {
+    const stage = h('div', { class: 'review-stage' });
+    const strip = h('div', { class: 'review-strip' });
+    const publish = confirmLabel
+      ? h('button', { type: 'button', class: 'button primary', text: confirmLabel, onclick: () => close(true) })
+      : null;
+
+    const render = () => {
+      if (items.length === 0) {
+        close(false);
+        return;
+      }
+      index = Math.min(index, items.length - 1);
+      const item = items[index];
+      const media = item.kind === 'video'
+        ? h('video', { src: fullUrl(item), poster: item.preview, controls: true, playsinline: true, muted: true, loop: true, autoplay: true })
+        : h('img', { src: fullUrl(item), alt: `Foto ${index + 1}` });
+      fill(stage,
+        media,
+        h('button', {
+          type: 'button',
+          class: 'icon-button remove',
+          'aria-label': item.kind === 'video' ? 'Remover este vídeo' : 'Remover esta foto',
+          onclick: () => {
+            const [gone] = items.splice(index, 1);
+            if (urls.has(gone)) URL.revokeObjectURL(urls.get(gone));
+            urls.delete(gone);
+            URL.revokeObjectURL(gone.preview);
+            render();
+          },
+        }, icon('close')),
+      );
+      fill(strip,
+        ...(items.length > 1
+          ? items.map((it, i) =>
+              h('button', {
+                type: 'button',
+                class: `review-thumb${i === index ? ' current' : ''}${it.kind === 'video' ? ' video' : ''}`,
+                'aria-label': `Ver ${it.kind === 'video' ? 'vídeo' : 'foto'} ${i + 1}`,
+                'aria-pressed': String(i === index),
+                onclick: () => {
+                  index = i;
+                  render();
+                },
+              }, h('img', { src: it.preview, alt: '' })))
+          : []),
+      );
+    };
+    render();
+
+    return h(
+      'div',
+      { class: 'dialog-body review' },
+      h('h2', { text: title }),
+      stage,
+      strip,
+      message ? h('p', { class: 'review-note', text: message }) : null,
+      h(
+        'div',
+        { class: 'button-row' },
+        h('button', { type: 'button', class: 'button secondary', text: publish ? 'Cancelar' : 'Fechar', onclick: () => close(false) }),
+        publish,
+      ),
+    );
+  }).then((ok) => {
+    urls.forEach((url) => URL.revokeObjectURL(url));
+    return Boolean(ok) && items.length > 0;
+  });
 }
 
 /** Lets the person pick photos from the gallery and returns them already resized. */

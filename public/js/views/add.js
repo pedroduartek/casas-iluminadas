@@ -1,4 +1,4 @@
-import { pickMedia, RULES_TEXT } from '../actions.js';
+import { pickMedia, reviewMedia, RULES_TEXT } from '../actions.js';
 import { seasonText } from '../season.js';
 import { api } from '../api.js';
 import { appendPhotos } from '../images.js';
@@ -103,7 +103,15 @@ function renderForm(panel, _navigate, close) {
         h(
           'div',
           { class: `photo-thumb${photo.kind === 'video' ? ' video' : ''}` },
-          h('img', { src: photo.preview, alt: photo.kind === 'video' ? `Vídeo ${i + 1}` : `Foto ${i + 1}` }),
+          h('button', {
+            type: 'button',
+            class: 'photo-open',
+            'aria-label': photo.kind === 'video' ? `Ver vídeo ${i + 1}` : `Ver foto ${i + 1}`,
+            onclick: async () => {
+              await reviewMedia(draft.photos, { start: i });
+              renderPhotos();
+            },
+          }, h('img', { src: photo.preview, alt: '' })),
           h('button', {
             type: 'button',
             class: 'icon-button remove',
