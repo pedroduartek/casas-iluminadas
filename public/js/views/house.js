@@ -1,4 +1,4 @@
-import { navigationLinks, pickMedia, reportDialog, RULES_TEXT, shareHouse } from '../actions.js';
+import { navigationLink, pickMedia, reportDialog, RULES_TEXT, shareHouse } from '../actions.js';
 import { api, photoUrl } from '../api.js';
 import { appendPhotos } from '../images.js';
 import { focusHouse, upsertHouse } from '../map.js';
@@ -54,23 +54,20 @@ export async function renderHouse(panel, id, { close, reload, keepView = false, 
     house.address ? h('p', { class: 'address' }, icon('pin'), h('span', { text: house.address })) : null,
     h('div', { class: 'rating-line' }, starsRow(house.rating, house.ratingCount)),
     gallery(photos, house, reload),
-    h(
-      'div',
-      { class: 'nav-buttons' },
-      navigationLinks(house).map((link) =>
-        h(
-          'a',
-          {
-            class: 'button nav-link',
-            href: link.href,
-            target: link.sameTab ? null : '_blank',
-            rel: 'noopener noreferrer',
-          },
-          icon('navigate'),
-          h('span', { text: link.label }),
-        ),
-      ),
-    ),
+    (() => {
+      const link = navigationLink(house);
+      return h(
+        'a',
+        {
+          class: 'button nav-link',
+          href: link.href,
+          target: link.sameTab ? null : '_blank',
+          rel: 'noopener noreferrer',
+        },
+        icon('navigate'),
+        h('span', { text: 'Ir para lá' }),
+      );
+    })(),
     h(
       'div',
       { class: 'button-row wrap' },

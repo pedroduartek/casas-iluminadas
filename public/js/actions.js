@@ -116,18 +116,17 @@ function platform() {
   return 'desktop';
 }
 
-export function navigationLinks(house) {
+/**
+ * One link that opens the person's own maps app on the house.
+ * Android: a geo: link goes to the default maps app (or asks which one). iPhone: Apple Maps links
+ * open the phone's maps app. Computer: Google Maps directions in a new tab.
+ */
+export function navigationLink(house) {
   const ll = `${house.lat},${house.lng}`;
-  const links = [
-    { label: 'Google Maps', href: `https://www.google.com/maps/dir/?api=1&destination=${ll}` },
-    { label: 'Waze', href: `https://waze.com/ul?ll=${ll}&navigate=yes` },
-  ];
   const p = platform();
-  if (p === 'apple') links.push({ label: 'Mapas', href: `https://maps.apple.com/?daddr=${ll}` });
-  else if (p === 'android') {
-    links.push({ label: 'Outra app', href: `geo:${ll}?q=${ll}(${encodeURIComponent(house.title)})`, sameTab: true });
-  } else links.push({ label: 'OpenStreetMap', href: `https://www.openstreetmap.org/directions?to=${ll}` });
-  return links;
+  if (p === 'android') return { href: `geo:${ll}?q=${ll}(${encodeURIComponent(house.title)})`, sameTab: true };
+  if (p === 'apple') return { href: `https://maps.apple.com/?daddr=${ll}`, sameTab: true };
+  return { href: `https://www.google.com/maps/dir/?api=1&destination=${ll}`, sameTab: false };
 }
 
 export async function shareHouse(house) {

@@ -4,7 +4,7 @@ A mobile-first map of decorated houses, for Christmas and for Halloween. Anyone 
 
 - see decorated houses on a map or in a list sorted by distance or rating;
 - register a house, add photos and 5-second videos (taken with the site's own camera, or photos from the gallery), comment and rate (1 to 5 stars);
-- open the route in Google Maps, Waze or the phone's default maps app;
+- open the route in the phone's default maps app (geo: link on Android, Apple Maps on iPhone, Google Maps on a computer);
 - report content that breaks the rules.
 
 The UI is in Portuguese (pt-PT). It runs entirely on Cloudflare's free tier. The map asks for the visitor's location on load and centers on it; until then, or if refused, it shows Greater Lisbon (`DEFAULT_VIEW` in `public/js/map.js`).

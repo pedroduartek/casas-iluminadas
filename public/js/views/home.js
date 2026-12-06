@@ -59,7 +59,7 @@ export function renderHome(panel, { config, isCurrent }) {
         'ol',
         { class: 'home-steps' },
         h('li', {}, icon('pin'), h('strong', { text: 'Descobre' }), h('span', { text: 'Vê no mapa ou na lista as casas decoradas perto de ti.' })),
-        h('li', {}, icon('navigate'), h('strong', { text: 'Vai lá' }), h('span', { text: 'Abre o caminho no Google Maps, no Waze ou na app de mapas do telemóvel.' })),
+        h('li', {}, icon('navigate'), h('strong', { text: 'Vai lá' }), h('span', { text: 'Um toque abre o caminho na app de mapas do teu telemóvel.' })),
         h('li', {}, icon('star'), h('strong', { text: 'Partilha' }), h('span', { text: 'Tira fotos e vídeos, avalia e comenta. Sem conta, sem registo.' })),
       ),
     ),

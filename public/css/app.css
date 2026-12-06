@@ -595,21 +595,15 @@ svg {
   height: 16px;
 }
 
-.nav-buttons {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 8px;
-  margin: 14px 0 0;
-}
-
 .nav-link {
-  flex-direction: column;
-  gap: 2px;
-  min-height: 62px;
-  padding: 8px 4px;
+  display: flex;
+  width: 100%;
+  gap: 8px;
+  min-height: 52px;
+  margin: 14px 0 0;
   background: var(--green);
   color: #04190d;
-  font-size: 0.9rem;
+  font-size: 1.05rem;
 }
 
 .nav-link .icon {
