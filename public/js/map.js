@@ -36,7 +36,7 @@ export function initMap(openHouse) {
     DEFAULT_VIEW.zoom,
   );
   map.attributionControl.setPrefix(false);
-  L.control.zoom({ position: 'topleft' }).addTo(map);
+  L.control.zoom({ position: 'bottomright' }).addTo(map);
   L.tileLayer(TILE_URL, { maxZoom: 19, attribution: ATTRIBUTION }).addTo(map);
 
   cluster = L.markerClusterGroup({

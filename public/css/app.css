@@ -1924,6 +1924,23 @@ body[data-view='page'] .map-fab {
   }
 }
 
+/* Zoom buttons in the bottom right corner, stacked above the locate button. */
+.leaflet-bottom.leaflet-right .leaflet-control-zoom {
+  margin-right: 14px;
+  margin-bottom: 84px;
+}
+
+body.picking .leaflet-bottom.leaflet-right .leaflet-control-zoom {
+  margin-bottom: 12px;
+}
+
+@media (min-width: 760px) {
+  /* Beside the side panel, not under it. */
+  body[data-view='panel'] .leaflet-bottom.leaflet-right .leaflet-control-zoom {
+    margin-right: calc(16px + 420px + 12px);
+  }
+}
+
 /* While picking a place it sits at the top right, clear of the hint card. */
 body.picking .map-fab {
   top: calc(var(--topbar) + var(--safe-top) + 44px);
