@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="pt-PT">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="robots" content="noindex, nofollow" />
+    <title>Administração · Casas Iluminadas</title>
+    <link rel="icon" href="/icons/icon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/css/app.css" />
+    <link rel="stylesheet" href="/css/admin.css" />
+    <script type="module" src="/js/admin.js"></script>
+  </head>
+  <body class="admin">
+    <header class="admin-head">
+      <h1>Administração</h1>
+      <span class="brand-season" id="admin-season"></span>
+      <button type="button" class="link-button" id="logout" hidden>Sair</button>
+    </header>
+
+    <form id="login" class="admin-login">
+      <label class="field">
+        <span class="field-label">Chave de administração</span>
+        <input type="password" id="token" autocomplete="current-password" required minlength="32" />
+      </label>
+      <button type="submit" class="button primary">Entrar</button>
+      <p class="hint">A chave fica guardada só neste separador e desaparece ao fechá-lo.</p>
+    </form>
+
+    <main id="board" hidden>
+      <nav class="admin-tabs" aria-label="Secções">
+        <button type="button" class="admin-tab" data-tab="overview">Resumo</button>
+        <button type="button" class="admin-tab" data-tab="reports">Denúncias</button>
+        <button type="button" class="admin-tab" data-tab="ratings">Avaliações</button>
+        <button type="button" class="admin-tab" data-tab="houses">Casas</button>
+        <button type="button" class="admin-tab" data-tab="blocks">Redes bloqueadas</button>
+        <button type="button" class="admin-tab" data-tab="settings">Definições</button>
+      </nav>
+      <div id="content"></div>
+    </main>
+
+    <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+    <dialog id="dialog" class="dialog"></dialog>
+  </body>
+</html>

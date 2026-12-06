@@ -1,0 +1,160 @@
+import type { Env } from './env';
+import { assertAllowedOrigin, errorResponse, HttpError, json } from './http';
+import {
+  adminBlock,
+  adminBlocks,
+  adminDecideRatings,
+  adminHeldRatings,
+  adminHouses,
+  adminLog,
+  adminModerate,
+  adminPhoto,
+  adminQueue,
+  adminSettings,
+  adminStats,
+  adminUnblock,
+  adminUpdateHouse,
+  adminUpdateSettings,
+  requireAdmin,
+} from './routes/admin';
+import { getSettings } from './settings';
+import { addPhotos, createHouse, getHouse, listHouses, servePhoto } from './routes/houses';
+import { addComment, rateHouse, report } from './routes/interactions';
+import { nowSeconds } from './util';
+
+type Handler = (req: Request, env: Env, params: string[]) => Promise<Response>;
+
+interface Route {
+  method: 'GET' | 'POST';
+  pattern: RegExp;
+  handler: Handler;
+  write?: boolean;
+  admin?: boolean;
+}
+
+const ID = '([A-Za-z0-9]{12})';
+
+const routes: Route[] = [
+  {
+    method: 'GET',
+    pattern: /^\/api\/config$/,
+    handler: async (_req, env) => {
+      const { season, contactEmail } = await getSettings(env);
+      // Short cache: a season switch reaches visitors within a minute.
+      return json({ turnstileSiteKey: env.TURNSTILE_SITE_KEY, contactEmail, season }, 200, {
+        'Cache-Control': 'public, max-age=30',
+      });
+    },
+  },
+  { method: 'GET', pattern: /^\/api\/houses$/, handler: (req, env) => listHouses(req, env) },
+  { method: 'POST', pattern: /^\/api\/houses$/, handler: (req, env) => createHouse(req, env), write: true },
+  { method: 'GET', pattern: new RegExp(`^/api/houses/${ID}$`), handler: (_req, env, [id]) => getHouse(env, id!) },
+  {
+    method: 'POST',
+    pattern: new RegExp(`^/api/houses/${ID}/photos$`),
+    handler: (req, env, [id]) => addPhotos(req, env, id!),
+    write: true,
+  },
+  {
+    method: 'POST',
+    pattern: new RegExp(`^/api/houses/${ID}/comments$`),
+    handler: (req, env, [id]) => addComment(req, env, id!),
+    write: true,
+  },
+  {
+    method: 'POST',
+    pattern: new RegExp(`^/api/houses/${ID}/rating$`),
+    handler: (req, env, [id]) => rateHouse(req, env, id!),
+    write: true,
+  },
+  { method: 'POST', pattern: /^\/api\/reports$/, handler: (req, env) => report(req, env), write: true },
+  { method: 'GET', pattern: /^\/api\/admin\/queue$/, handler: (req, env) => adminQueue(req, env), admin: true },
+  {
+    method: 'GET',
+    pattern: new RegExp(`^/api/admin/photos/${ID}(-t)?\\.jpg$`),
+    handler: (_req, env, [id, thumb]) => adminPhoto(env, id!, thumb !== undefined),
+    admin: true,
+  },
+  {
+    method: 'POST',
+    pattern: /^\/api\/admin\/moderate$/,
+    handler: (req, env) => adminModerate(req, env),
+    write: true,
+    admin: true,
+  },
+  { method: 'GET', pattern: /^\/api\/admin\/stats$/, handler: (_req, env) => adminStats(env), admin: true },
+  { method: 'GET', pattern: /^\/api\/admin\/houses$/, handler: (req, env) => adminHouses(req, env), admin: true },
+  {
+    method: 'POST',
+    pattern: new RegExp(`^/api/admin/houses/${ID}$`),
+    handler: (req, env, [id]) => adminUpdateHouse(req, env, id!),
+    write: true,
+    admin: true,
+  },
+  { method: 'GET', pattern: /^\/api\/admin\/blocks$/, handler: (_req, env) => adminBlocks(env), admin: true },
+  { method: 'POST', pattern: /^\/api\/admin\/block$/, handler: (req, env) => adminBlock(req, env), write: true, admin: true },
+  {
+    method: 'POST',
+    pattern: /^\/api\/admin\/unblock$/,
+    handler: (req, env) => adminUnblock(req, env),
+    write: true,
+    admin: true,
+  },
+  { method: 'GET', pattern: /^\/api\/admin\/settings$/, handler: (_req, env) => adminSettings(env), admin: true },
+  {
+    method: 'POST',
+    pattern: /^\/api\/admin\/settings$/,
+    handler: (req, env) => adminUpdateSettings(req, env),
+    write: true,
+    admin: true,
+  },
+  { method: 'GET', pattern: /^\/api\/admin\/log$/, handler: (req, env) => adminLog(req, env), admin: true },
+  { method: 'GET', pattern: /^\/api\/admin\/ratings$/, handler: (_req, env) => adminHeldRatings(env), admin: true },
+  {
+    method: 'POST',
+    pattern: /^\/api\/admin\/ratings$/,
+    handler: (req, env) => adminDecideRatings(req, env),
+    write: true,
+    admin: true,
+  },
+];
+
+async function handle(req: Request, env: Env): Promise<Response> {
+  const url = new URL(req.url);
+  const path = url.pathname;
+
+  if (path.startsWith('/photos/')) {
+    if (req.method !== 'GET' && req.method !== 'HEAD') throw new HttpError(405, 'method_not_allowed', 'Método não permitido.');
+    return servePhoto(req, env, path);
+  }
+
+  let pathMatched = false;
+  for (const route of routes) {
+    const match = route.pattern.exec(path);
+    if (!match) continue;
+    pathMatched = true;
+    if (route.method !== req.method) continue;
+    if (route.write) assertAllowedOrigin(req, env.ALLOWED_ORIGINS);
+    if (route.admin) await requireAdmin(req, env);
+    return route.handler(req, env, match.slice(1) as string[]);
+  }
+  if (pathMatched) throw new HttpError(405, 'method_not_allowed', 'Método não permitido.');
+  throw new HttpError(404, 'not_found', 'Não encontrado.');
+}
+
+export default {
+  async fetch(req, env): Promise<Response> {
+    try {
+      return await handle(req, env);
+    } catch (err) {
+      if (err instanceof HttpError) return errorResponse(err);
+      console.error('unhandled error', err);
+      return errorResponse(new HttpError(500, 'internal', 'Ocorreu um erro. Tenta outra vez.'));
+    }
+  },
+
+  async scheduled(_controller, env): Promise<void> {
+    // Old rate-limit windows are useless after two days.
+    await env.DB.prepare(`DELETE FROM rate_limits WHERE window_start < ?1`).bind(nowSeconds() - 2 * 86400).run();
+  },
+} satisfies ExportedHandler<Env>;

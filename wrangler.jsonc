@@ -1,0 +1,41 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "casas-iluminadas",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*", "/photos/*"]
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "casas-iluminadas",
+      // Replace with the id printed by `wrangler d1 create casas-iluminadas`.
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "PHOTOS",
+      "bucket_name": "casas-iluminadas-photos"
+    }
+  ],
+  "vars": {
+    // Cloudflare's public test key: always passes. Replace with your own site key before going live.
+    "TURNSTILE_SITE_KEY": "1x00000000000000000000AA",
+    // Extra origins allowed to write (comma separated). The worker's own origin is always allowed.
+    "ALLOWED_ORIGINS": "",
+    "CONTACT_EMAIL": ""
+  },
+  // Secrets (set with `wrangler secret put`): TURNSTILE_SECRET_KEY, HASH_SALT, ADMIN_TOKEN.
+  "triggers": {
+    "crons": ["17 4 * * *"]
+  },
+  "observability": {
+    "enabled": true
+  }
+}

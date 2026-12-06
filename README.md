@@ -1,0 +1,130 @@
+# Casas Iluminadas
+
+A mobile-first map of decorated houses, for Christmas and for Halloween. Anyone can, without an account:
+
+- see decorated houses on a map or in a list sorted by distance or rating;
+- register a house, upload photos, comment and rate (1 to 5 stars);
+- open the route in Google Maps, Waze or the phone's default maps app;
+- report content that breaks the rules.
+
+The UI is in Portuguese (pt-PT). It runs entirely on Cloudflare's free tier. Nothing is tied to one town: the map opens on Portugal or on the visitor's location.
+
+## Seasons
+
+The site is in one season at a time, `christmas` or `halloween`, switched by hand in the admin board (Overview or Settings). The season decides:
+
+- the look (colours, map tint, star or pumpkin pins) and the texts;
+- which houses the map and list show;
+- the season stored on every new house (always the active one; the client cannot choose).
+
+Houses from the other season stay stored and come back when the season switches again. Opened by a direct link, they show read-only: no new photos, ratings or comments (`409 out_of_season`), but reports still work. Visitors see a switch within a minute (`/api/config` is cached for 30 seconds).
+
+## Stack
+
+| Part | Technology |
+| --- | --- |
+| Hosting, API | Cloudflare Workers (static assets + `src/` worker) |
+| Data | Cloudflare D1 (SQLite) |
+| Photos | Cloudflare R2 |
+| Bot protection | Cloudflare Turnstile |
+| Map | Leaflet + OpenStreetMap tiles, self-hosted JS (no CDN) |
+| Frontend | Plain HTML, CSS and ES modules. No build step. |
+
+## Protection against abuse
+
+- **Turnstile** on every write, verified on the server (`src/turnstile.ts`), including the hostname the token was solved on.
+- **Rate limits** per network and action, two windows each (`src/ratelimit.ts`). A network is the IPv4 address or the IPv6 /64, so rotating addresses inside one IPv6 block does not help. Only requests that passed Turnstile count, so bots cannot use up a shared mobile IP's limits.
+- **Ratings**: one per device per house, at most 3 devices per network per house (for votes and reports an IPv6 network is the whole /48), and never from the network that registered the house. After new ratings from 12 different networks on one house in an hour, more are held until a moderator accepts or discards them. Rankings use a Bayesian average (prior 3.5, weight 5), so a handful of fake 5-star ratings does not reach the top.
+- **Same-origin check**: writes need an `Origin` header from the site itself.
+- **Honeypot** field in every form.
+- **Spam filter**: no links, emails, phone numbers (also spaced out), `@handles`, "ponto com" or ad words (Instagram, WhatsApp, promoção...) in names, titles, descriptions or comments; the same comment twice in 24 h is refused. Insults are held for review instead of refused, so the list is not easy to probe.
+- **Photos**: resized and re-encoded on the phone; the server accepts JPEG only, checks the structure and strips every metadata segment (EXIF/GPS, XMP, comments) before storing (`src/images.ts`). Served with `nosniff` and a sandbox CSP.
+- **Blocked networks**: a moderator can block the network behind any house, photo or comment, and optionally hide everything it published. Blocked networks cannot publish, rate or report.
+- **Reports**: 3 reports (configurable) from different networks hide a photo or comment until a moderator reviews it at `/admin`; a whole house needs 2 more. Once a moderator approves an item after reports, reports no longer hide it on their own; new reports show up again in the queue. Rejecting a report about the content itself (inappropriate, people, spam) is a strike against the reporting network: with 2 strikes in 30 days its reports still reach the queue but no longer hide anything. Owner removal requests go first in the queue.
+- **Held content**: in approval mode (a setting) new houses, photos and comments wait for a moderator; the photos of a held house are approved one by one. Surge protection turns approval on by itself for 6 hours when 40 or more different networks (configurable) publish in one hour.
+- **Privacy**: raw IPs and device ids are never stored, only salted SHA-256 hashes. No cookies, no trackers.
+- **Headers**: strict CSP, HSTS, `X-Frame-Options: DENY`, `nosniff`, `Permissions-Policy` (`public/_headers`).
+- All SQL uses bound parameters; all user text is rendered with `textContent`.
+
+## Local development
+
+Requires Node 20+.
+
+```sh
+npm install
+cp .dev.vars.example .dev.vars   # local secrets, never committed
+npm run dev                      # http://localhost:8787
+```
+
+`.dev.vars.example` uses Cloudflare's public Turnstile test keys, which always pass.
+
+```sh
+npm run check   # typecheck + tests (run inside the Workers runtime)
+```
+
+## Deploy
+
+1. Create the resources (once):
+
+   ```sh
+   npx wrangler login
+   npx wrangler d1 create casas-iluminadas      # copy the database_id into wrangler.jsonc
+   npx wrangler r2 bucket create casas-iluminadas-photos
+   ```
+
+2. Create a Turnstile widget in the Cloudflare dashboard (Turnstile > Add widget, mode **Managed**, add your domain). Put the **site key** in `wrangler.jsonc` (`TURNSTILE_SITE_KEY`).
+
+3. Set the secrets (each command asks for the value):
+
+   ```sh
+   npx wrangler secret put TURNSTILE_SECRET_KEY   # Turnstile secret key
+   npx wrangler secret put HASH_SALT              # random, 32+ chars
+   npx wrangler secret put ADMIN_TOKEN            # random, 32+ chars: the /admin password
+   ```
+
+   Generate random values with `node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"`.
+
+4. Deploy (applies D1 migrations, then the worker):
+
+   ```sh
+   npm run deploy
+   ```
+
+Writes fail closed with `503` while any of the three secrets is missing.
+
+### Custom domain
+
+1. Add the domain to Cloudflare (Websites > Add a site) and point the registrar's nameservers to Cloudflare.
+2. Workers & Pages > `casas-iluminadas` > Settings > Domains & Routes > Add > Custom domain (for example `casasiluminadas.pt` and `www.casasiluminadas.pt`).
+3. Add the domain to the Turnstile widget's hostnames.
+4. In `public/index.html`, change `og:image` to the absolute URL (for example `https://casasiluminadas.pt/icons/og.png`): WhatsApp and Facebook ignore relative image paths in link previews.
+5. Optional: set the contact email in the admin board (Settings) so the About page shows it. `CONTACT_EMAIL` in `wrangler.jsonc` is only the default until then.
+
+The worker accepts writes from its own origin automatically. List extra origins only if a second domain must write (`ALLOWED_ORIGINS`, comma separated).
+
+### Recommended Cloudflare settings
+
+- Security > WAF > Rate limiting rules: for example, block an IP that sends more than 60 requests in 10 seconds to `/api/*`.
+- Security > Bots: turn on Bot Fight Mode.
+- SSL/TLS: Full (strict), Always Use HTTPS.
+
+## Admin board
+
+Open `/admin` and enter `ADMIN_TOKEN`. Tabs:
+
+- **Overview**: items waiting for approval, held ratings, pending reports, hidden items, blocked networks, the last 24 hours, houses per season, the season switch, a surge alert with an off button, and a log of every admin action.
+- **Reports**: reported, waiting for approval, hidden and last 7 days. Actions: hide, approve or show (approves: reports no longer hide it on their own), delete (removes the photo files from R2 for good), block network, edit.
+- **Houses**: search by name, address or id, filter by season and status, edit name, address, description, position and season.
+- **Blocked networks**: list and unblock.
+- **Ratings**: houses whose ratings were held after a burst; accept or discard them.
+- **Settings**: active season, how many reports hide an item (1 to 50, default 3), contact email, publishing mode (immediate or with approval) and the surge limit.
+
+After 10 failed logins in an hour, that network is locked out of `/admin` until the hour ends (`LIMITS.adminFailure`).
+
+## Map tiles
+
+The map uses the public OpenStreetMap tile servers, which allow moderate use with attribution under the [tile usage policy](https://operations.osmfoundation.org/policies/tiles/). For heavy traffic, switch `TILE_URL` in `public/js/map.js` to a commercial provider and add its host to `img-src` in `public/_headers`.
+
+## License
+
+MIT

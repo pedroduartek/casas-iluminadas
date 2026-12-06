@@ -1,0 +1,692 @@
+// Admin board: overview, reports queue, houses, blocked networks and settings.
+import { confirmDialog, fill, formatDate, h, openDialog, toast } from './ui.js';
+
+const STORAGE_KEY = 'adminToken';
+const SEASON_LABELS = { christmas: 'Natal', halloween: 'Halloween' };
+const REASON_LABELS = {
+  inappropriate: 'impróprio',
+  people: 'pessoas/matrículas',
+  not_seasonal: 'não é da época',
+  wrong_location: 'local errado/repetida',
+  spam: 'spam',
+  other: 'dono/outro',
+};
+const STATUS_LABELS = { visible: 'visível', hidden: 'oculto', deleted: 'apagado' };
+const TYPE_LABELS = { house: 'casa', photo: 'foto', comment: 'comentário', network: 'rede' };
+const ACTION_LABELS = {
+  hide: 'Ocultou',
+  show: 'Aprovou',
+  delete: 'Apagou',
+  edit: 'Editou',
+  block: 'Bloqueou a rede de',
+  block_hide_all: 'Bloqueou e ocultou tudo da rede de',
+  unblock: 'Desbloqueou',
+  settings: 'Mudou as definições',
+  surge_on: 'Proteção de pico ligada automaticamente',
+  ratings_accept: 'Aceitou avaliações retidas de',
+  ratings_discard: 'Descartou avaliações retidas de',
+};
+
+const loginForm = document.getElementById('login');
+const tokenInput = document.getElementById('token');
+const board = document.getElementById('board');
+const content = document.getElementById('content');
+const logout = document.getElementById('logout');
+const seasonBadge = document.getElementById('admin-season');
+const blobUrls = [];
+let tab = 'overview';
+let renderId = 0;
+
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+
+function token() {
+  return sessionStorage.getItem(STORAGE_KEY) ?? '';
+}
+
+async function call(path, options = {}) {
+  const res = await fetch(path, {
+    ...options,
+    headers: { ...(options.headers ?? {}), Authorization: `Bearer ${token()}` },
+  });
+  if (res.status === 401) {
+    sessionStorage.removeItem(STORAGE_KEY);
+    showLogin();
+    throw new Error('Chave inválida.');
+  }
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    const error = new Error(body?.error?.message ?? `Erro ${res.status}`);
+    error.code = body?.error?.code;
+    throw error;
+  }
+  return res;
+}
+
+const getJson = async (path) => (await call(path)).json();
+const postJson = async (path, body) =>
+  (await call(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).json();
+
+function showLogin() {
+  loginForm.hidden = false;
+  board.hidden = true;
+  logout.hidden = true;
+  seasonBadge.textContent = '';
+}
+
+function setSeasonBadge(season) {
+  seasonBadge.textContent = `Época: ${SEASON_LABELS[season] ?? season}`;
+}
+
+// ---------- shared pieces ----------
+
+async function photoThumb(id) {
+  const img = h('img', { alt: 'Foto' });
+  try {
+    const res = await call(`/api/admin/photos/${id}-t.jpg`);
+    const url = URL.createObjectURL(await res.blob());
+    blobUrls.push(url);
+    img.src = url;
+  } catch {
+    img.alt = 'Foto indisponível';
+  }
+  return img;
+}
+
+function reasons(item) {
+  if (!item.reasons) return '';
+  const counts = {};
+  for (const r of item.reasons.split(',')) counts[r] = (counts[r] ?? 0) + 1;
+  return Object.entries(counts)
+    .map(([r, n]) => `${REASON_LABELS[r] ?? r} ×${n}`)
+    .join(', ');
+}
+
+function meta(item) {
+  const parts = [
+    item.owner_request ? 'PEDIDO DO DONO / OUTRO' : null,
+    item.pending ? 'à espera de aprovação' : STATUS_LABELS[item.status] ?? item.status,
+    item.season ? SEASON_LABELS[item.season] : null,
+    formatDate(item.created_at),
+    plural(item.report_count, 'denúncia', 'denúncias') + (item.reasons ? ` (${reasons(item)})` : ''),
+    item.network ? `rede ${item.network}${item.blocked ? ' (bloqueada)' : ''}` : null,
+  ];
+  return h('p', { class: 'admin-meta', text: parts.filter(Boolean).join(' · ') });
+}
+
+function button(label, onclick, kind = 'secondary') {
+  return h('button', { type: 'button', class: `button ${kind}`, text: label, onclick });
+}
+
+function moderationActions(type, item, refresh) {
+  const act = async (action) => {
+    if (action === 'delete') {
+      const ok = await confirmDialog({
+        title: 'Apagar de vez?',
+        message:
+          type === 'house'
+            ? 'A casa, as fotos e os comentários deixam de existir. As fotos são apagadas do armazenamento e não podem ser recuperadas.'
+            : 'Isto não pode ser desfeito.',
+        confirmLabel: 'Apagar',
+        danger: true,
+      });
+      if (!ok) return;
+    }
+    try {
+      await postJson('/api/admin/moderate', { type, id: item.id, action });
+      toast('Feito.');
+      refresh();
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  };
+  return h(
+    'div',
+    { class: 'admin-actions' },
+    item.status === 'visible' ? button('Ocultar', () => act('hide')) : null,
+    item.status === 'hidden' || (item.status === 'visible' && item.report_count > 0)
+      ? button(item.pending ? 'Aprovar' : item.status === 'visible' ? 'Manter (aprovar)' : 'Mostrar', () => act('show'), 'primary')
+      : null,
+    item.status !== 'deleted' ? button('Apagar', () => act('delete'), 'danger') : null,
+    item.blocked ? null : button('Bloquear rede', () => blockDialog(type, item, refresh)),
+    type === 'house' && item.status !== 'deleted' ? button('Editar', () => editHouseDialog(item, refresh)) : null,
+    h('a', { class: 'button secondary', href: `/casa/${item.house_id ?? item.id}`, target: '_blank', rel: 'noopener', text: 'Abrir' }),
+  );
+}
+
+async function blockDialog(type, item, refresh) {
+  const result = await openDialog((close) => {
+    const reason = h('input', { type: 'text', maxlength: 200, placeholder: 'Motivo (só para ti)' });
+    const hideAll = h('input', { type: 'checkbox' });
+    const form = h(
+      'form',
+      { class: 'dialog-body', method: 'dialog' },
+      h('h2', { text: 'Bloquear esta rede?' }),
+      h('p', { text: `Quem publicou esta ${TYPE_LABELS[type]} deixa de poder publicar, avaliar e denunciar a partir da mesma rede. Atenção: numa rede partilhada (empresa, operador móvel) bloqueia também outras pessoas.` }),
+      h('label', { class: 'field' }, h('span', { class: 'field-label', text: 'Motivo' }), reason),
+      h('label', { class: 'consent' }, hideAll, h('span', { text: 'Ocultar também tudo o que esta rede já publicou' })),
+      h(
+        'div',
+        { class: 'button-row' },
+        h('button', { type: 'button', class: 'button secondary', text: 'Cancelar', onclick: () => close(null) }),
+        h('button', { type: 'submit', class: 'button danger', text: 'Bloquear' }),
+      ),
+    );
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      close({ reason: reason.value, hideAll: hideAll.checked });
+    });
+    return form;
+  });
+  if (!result) return;
+  try {
+    const res = await postJson('/api/admin/block', { type, id: item.id, ...result });
+    toast(result.hideAll ? `Rede bloqueada. ${plural(res.housesTouched, 'casa afetada', 'casas afetadas')}.` : 'Rede bloqueada.');
+    refresh();
+  } catch (err) {
+    toast(err.message, 'error');
+  }
+}
+
+async function editHouseDialog(house, refresh) {
+  const values = await openDialog((close) => {
+    const title = h('input', { type: 'text', required: true, minlength: 3, maxlength: 80, value: house.title });
+    const address = h('input', { type: 'text', maxlength: 140, value: house.address ?? '' });
+    const description = h('textarea', { maxlength: 600, rows: 4 });
+    description.value = house.description ?? '';
+    const lat = h('input', { type: 'text', inputmode: 'decimal', required: true, value: String(house.lat) });
+    const lng = h('input', { type: 'text', inputmode: 'decimal', required: true, value: String(house.lng) });
+    const season = h(
+      'select',
+      {},
+      Object.entries(SEASON_LABELS).map(([value, label]) => h('option', { value, text: label, selected: value === house.season })),
+    );
+    const mapLink = h('a', { target: '_blank', rel: 'noopener noreferrer', text: 'Ver este ponto no OpenStreetMap' });
+    const updateLink = () => {
+      mapLink.href = `https://www.openstreetmap.org/?mlat=${encodeURIComponent(lat.value)}&mlon=${encodeURIComponent(lng.value)}#map=19/${encodeURIComponent(lat.value)}/${encodeURIComponent(lng.value)}`;
+    };
+    lat.addEventListener('input', updateLink);
+    lng.addEventListener('input', updateLink);
+    updateLink();
+    const field = (label, input) => h('label', { class: 'field' }, h('span', { class: 'field-label', text: label }), input);
+    const form = h(
+      'form',
+      { class: 'dialog-body admin-edit', method: 'dialog' },
+      h('h2', { text: 'Editar casa' }),
+      field('Nome', title),
+      field('Morada', address),
+      field('Descrição', description),
+      h('div', { class: 'admin-coords' }, field('Latitude', lat), field('Longitude', lng)),
+      h('p', { class: 'hint' }, mapLink),
+      field('Época', season),
+      h(
+        'div',
+        { class: 'button-row' },
+        h('button', { type: 'button', class: 'button secondary', text: 'Cancelar', onclick: () => close(null) }),
+        h('button', { type: 'submit', class: 'button primary', text: 'Guardar' }),
+      ),
+    );
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      close({
+        title: title.value,
+        address: address.value,
+        description: description.value,
+        lat: Number(lat.value.replace(',', '.')),
+        lng: Number(lng.value.replace(',', '.')),
+        season: season.value,
+      });
+    });
+    return form;
+  });
+  if (!values) return;
+  try {
+    try {
+      await postJson(`/api/admin/houses/${house.id}`, values);
+    } catch (err) {
+      if (err.code !== 'duplicate') throw err;
+      const ok = await confirmDialog({ title: 'Guardar mesmo assim?', message: err.message, confirmLabel: 'Guardar' });
+      if (!ok) return;
+      await postJson(`/api/admin/houses/${house.id}`, { ...values, confirmNotDuplicate: true });
+    }
+    toast('Casa guardada.');
+    refresh();
+  } catch (err) {
+    toast(err.message, 'error');
+  }
+}
+
+function section(title, list, render) {
+  return h(
+    'section',
+    { class: 'admin-section' },
+    h('h2', { text: `${title} (${list.length})` }),
+    list.length ? list.map(render) : h('p', { class: 'muted', text: 'Nada.' }),
+  );
+}
+
+// ---------- tabs ----------
+
+async function renderOverview(isCurrent) {
+  const [stats, log] = await Promise.all([getJson('/api/admin/stats'), getJson('/api/admin/log')]);
+  if (!isCurrent()) return;
+  setSeasonBadge(stats.settings.season);
+  const t = stats.totals;
+  const tile = (label, value, onclick) =>
+    h(onclick ? 'button' : 'div', { class: 'admin-tile', type: onclick ? 'button' : null, onclick }, h('strong', { text: String(value ?? 0) }), h('span', { text: label }));
+  const seasonCard = (season) => {
+    const s = stats.seasons[season] ?? {};
+    const active = stats.settings.season === season;
+    return h(
+      'div',
+      { class: `admin-card${active ? ' active' : ''}` },
+      h('h3', { text: `${SEASON_LABELS[season]}${active ? ' (ativa)' : ''}` }),
+      h('p', { text: `${plural(s.visible ?? 0, 'casa visível', 'casas visíveis')}, ${s.hidden ?? 0} ocultas` }),
+      h('p', { class: 'muted', text: `${plural(s.photos ?? 0, 'foto', 'fotos')} · ${plural(s.comments ?? 0, 'comentário', 'comentários')} · ${plural(s.ratings ?? 0, 'avaliação', 'avaliações')}` }),
+      active ? null : button(`Mudar para ${SEASON_LABELS[season]}`, () => switchSeason(season), 'primary'),
+    );
+  };
+  const surge = stats.settings.surgeUntil > Date.now() / 1000;
+  fill(content,
+    surge
+      ? h(
+          'div',
+          { class: 'admin-alert' },
+          h('strong', { text: 'Proteção de pico ligada' }),
+          h('p', { text: `Houve demasiadas publicações numa hora. Até ${new Date(stats.settings.surgeUntil * 1000).toLocaleString('pt-PT')}, tudo o que é novo fica à espera de aprovação.` }),
+          button('Desligar agora', () => endSurge(), 'primary'),
+        )
+      : null,
+    stats.settings.moderation === 'review'
+      ? h('div', { class: 'admin-alert' }, h('strong', { text: 'Publicação com aprovação' }), h('p', { text: 'Tudo o que é novo fica à espera de aprovação. Muda isto em Definições.' }))
+      : null,
+    h(
+      'div',
+      { class: 'admin-tiles' },
+      tile('por aprovar', t.pending_items, () => openTab('reports', 'pending')),
+      tile('casas com avaliações retidas', t.held_rating_houses, () => openTab('ratings')),
+      tile('denúncias por rever', t.pending_reports, () => openTab('reports')),
+      tile('itens ocultos', t.hidden_items, () => openTab('reports', 'hidden')),
+      tile('redes bloqueadas', t.blocked_networks, () => openTab('blocks')),
+    ),
+    h('h2', { class: 'admin-subtitle', text: 'Últimas 24 horas' }),
+    h(
+      'div',
+      { class: 'admin-tiles' },
+      tile('casas novas', t.houses_24h),
+      tile('fotos', t.photos_24h),
+      tile('comentários', t.comments_24h),
+      tile('denúncias', t.reports_24h),
+    ),
+    h('h2', { class: 'admin-subtitle', text: 'Épocas' }),
+    h('div', { class: 'admin-cards' }, Object.keys(SEASON_LABELS).map(seasonCard)),
+    h('h2', { class: 'admin-subtitle', text: 'Registo de ações' }),
+    log.entries.length
+      ? h(
+          'ul',
+          { class: 'admin-log' },
+          log.entries.map((e) =>
+            h(
+              'li',
+              {},
+              h('span', { class: 'muted', text: new Date(e.created_at * 1000).toLocaleString('pt-PT') }),
+              h('span', {
+                text: [ACTION_LABELS[e.action] ?? e.action, e.target_type ? TYPE_LABELS[e.target_type] ?? e.target_type : '', e.target_id, e.detail ? `(${e.detail})` : '']
+                  .filter(Boolean)
+                  .join(' '),
+              }),
+            ),
+          ),
+        )
+      : h('p', { class: 'muted', text: 'Ainda não há ações.' }),
+  );
+}
+
+async function switchSeason(season) {
+  const ok = await confirmDialog({
+    title: `Mudar para ${SEASON_LABELS[season]}?`,
+    message: `O site passa a mostrar só as casas de ${SEASON_LABELS[season]} e as casas novas ficam registadas como ${SEASON_LABELS[season]}. As casas da outra época ficam guardadas e voltam quando mudares outra vez. Os visitantes veem a mudança em menos de um minuto.`,
+    confirmLabel: 'Mudar',
+  });
+  if (!ok) return;
+  try {
+    const { settings } = await postJson('/api/admin/settings', { season });
+    setSeasonBadge(settings.season);
+    toast(`Época mudada para ${SEASON_LABELS[settings.season]}.`);
+    render();
+  } catch (err) {
+    toast(err.message, 'error');
+  }
+}
+
+let reportsView = 'reported';
+
+async function renderReports(isCurrent) {
+  const chips = h(
+    'div',
+    { class: 'chips', role: 'group', 'aria-label': 'Vista' },
+    [
+      ['reported', 'Por rever'],
+      ['pending', 'Por aprovar'],
+      ['hidden', 'Ocultos'],
+      ['recent', 'Últimos 7 dias'],
+    ].map(([value, label]) =>
+      h('button', {
+        type: 'button',
+        class: value === reportsView ? 'chip on' : 'chip',
+        text: label,
+        onclick: () => {
+          reportsView = value;
+          render();
+        },
+      }),
+    ),
+  );
+  fill(content, chips, h('p', { class: 'muted', text: 'A carregar…' }));
+  const data = await getJson(`/api/admin/queue?view=${reportsView}`);
+  if (!isCurrent()) return;
+  const photos = await Promise.all(
+    data.photos.map(async (p) =>
+      h('div', { class: 'admin-item' }, await photoThumb(p.id), h('div', { class: 'admin-item-body' }, h('strong', { text: p.title }), meta(p), moderationActions('photo', p, render))),
+    ),
+  );
+  if (!isCurrent()) return;
+  fill(content,
+    chips,
+    section('Casas', data.houses, (house) =>
+      h(
+        'div',
+        { class: 'admin-item' },
+        h(
+          'div',
+          { class: 'admin-item-body' },
+          h('strong', { text: house.title }),
+          house.address ? h('p', { text: house.address }) : null,
+          house.description ? h('p', { text: house.description }) : null,
+          meta(house),
+          moderationActions('house', house, render),
+        ),
+      ),
+    ),
+    h('section', { class: 'admin-section' }, h('h2', { text: `Fotos (${photos.length})` }), photos.length ? photos : h('p', { class: 'muted', text: 'Nada.' })),
+    section('Comentários', data.comments, (c) =>
+      h(
+        'div',
+        { class: 'admin-item' },
+        h('div', { class: 'admin-item-body' }, h('strong', { text: `${c.author} em “${c.title}”` }), h('p', { text: c.body }), meta(c), moderationActions('comment', c, render)),
+      ),
+    ),
+  );
+}
+
+const houseFilters = { q: '', season: 'all', status: 'visible', offset: 0 };
+
+async function renderHouses(isCurrent) {
+  const q = h('input', { type: 'search', placeholder: 'Nome, morada ou id', value: houseFilters.q, 'aria-label': 'Pesquisar casas' });
+  const select = (key, options, label) =>
+    h(
+      'select',
+      { 'aria-label': label, onchange: (e) => { houseFilters[key] = e.target.value; houseFilters.offset = 0; render(); } },
+      options.map(([value, text]) => h('option', { value, text, selected: houseFilters[key] === value })),
+    );
+  const form = h(
+    'form',
+    { class: 'admin-filters' },
+    q,
+    select('season', [['all', 'Todas as épocas'], ...Object.entries(SEASON_LABELS)], 'Época'),
+    select('status', [['visible', 'Visíveis'], ['hidden', 'Ocultas'], ['deleted', 'Apagadas'], ['all', 'Todos os estados']], 'Estado'),
+    h('button', { type: 'submit', class: 'button primary', text: 'Pesquisar' }),
+  );
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    houseFilters.q = q.value.trim();
+    houseFilters.offset = 0;
+    render();
+  });
+  fill(content, form, h('p', { class: 'muted', text: 'A carregar…' }));
+  const params = new URLSearchParams({ q: houseFilters.q, season: houseFilters.season, status: houseFilters.status, offset: String(houseFilters.offset) });
+  const data = await getJson(`/api/admin/houses?${params}`);
+  if (!isCurrent()) return;
+  const covers = await Promise.all(data.houses.map((house) => (house.cover_photo_id ? photoThumb(house.cover_photo_id) : null)));
+  if (!isCurrent()) return;
+  const page = (delta) => {
+    houseFilters.offset = Math.max(0, houseFilters.offset + delta);
+    render();
+  };
+  fill(content,
+    form,
+    data.houses.length
+      ? h('div', {}, data.houses.map((house, i) =>
+          h(
+            'div',
+            { class: 'admin-item' },
+            covers[i],
+            h(
+              'div',
+              { class: 'admin-item-body' },
+              h('strong', { text: house.title }),
+              house.address ? h('p', { text: house.address }) : null,
+              h('p', {
+                class: 'admin-meta',
+                text: `${plural(house.photo_count, 'foto', 'fotos')} · ${plural(house.comment_count, 'comentário', 'comentários')} · ${house.rating_count ? `${(house.rating_sum / house.rating_count).toFixed(1).replace('.', ',')} em ${plural(house.rating_count, 'avaliação', 'avaliações')}` : 'sem avaliações'} · id ${house.id}`,
+              }),
+              meta(house),
+              moderationActions('house', { ...house, house_id: house.id }, render),
+            ),
+          ),
+        ))
+      : h('p', { class: 'muted', text: 'Nenhuma casa encontrada.' }),
+    h(
+      'div',
+      { class: 'button-row admin-pager' },
+      houseFilters.offset > 0 ? button('Anteriores', () => page(-50)) : null,
+      data.more ? button('Seguintes', () => page(50)) : null,
+    ),
+  );
+}
+
+async function renderBlocks(isCurrent) {
+  const data = await getJson('/api/admin/blocks');
+  if (!isCurrent()) return;
+  fill(content,
+    h('p', { class: 'muted', text: 'Para bloquear uma rede, usa “Bloquear rede” numa casa, foto ou comentário. Só guardamos uma impressão cifrada da rede, nunca o endereço.' }),
+    section('Redes bloqueadas', data.blocks, (b) =>
+      h(
+        'div',
+        { class: 'admin-item' },
+        h(
+          'div',
+          { class: 'admin-item-body' },
+          h('strong', { text: `Rede ${b.network}` }),
+          b.reason ? h('p', { text: b.reason }) : null,
+          h('p', { class: 'admin-meta', text: `Desde ${formatDate(b.created_at)} · publicou ${plural(b.houses, 'casa', 'casas')}, ${plural(b.photos, 'foto', 'fotos')}, ${plural(b.comments, 'comentário', 'comentários')}` }),
+          h(
+            'div',
+            { class: 'admin-actions' },
+            button('Desbloquear', async () => {
+              const ok = await confirmDialog({ title: 'Desbloquear esta rede?', message: 'Volta a poder publicar. O que foi ocultado continua oculto.', confirmLabel: 'Desbloquear' });
+              if (!ok) return;
+              try {
+                await postJson('/api/admin/unblock', { hash: b.hash });
+                toast('Rede desbloqueada.');
+                render();
+              } catch (err) {
+                toast(err.message, 'error');
+              }
+            }),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+async function renderSettings(isCurrent) {
+  const { settings } = await getJson('/api/admin/settings');
+  if (!isCurrent()) return;
+  setSeasonBadge(settings.season);
+  const season = h(
+    'select',
+    {},
+    Object.entries(SEASON_LABELS).map(([value, label]) => h('option', { value, text: label, selected: value === settings.season })),
+  );
+  const threshold = h('input', { type: 'number', min: 1, max: 50, step: 1, required: true, value: String(settings.reportThreshold), inputmode: 'numeric' });
+  const email = h('input', { type: 'email', maxlength: 120, value: settings.contactEmail, placeholder: 'ola@exemplo.pt' });
+  const moderation = h(
+    'select',
+    {},
+    h('option', { value: 'open', text: 'Imediata (recomendado)', selected: settings.moderation === 'open' }),
+    h('option', { value: 'review', text: 'Com aprovação', selected: settings.moderation === 'review' }),
+  );
+  const surgeLimit = h('input', { type: 'number', min: 0, max: 10000, step: 1, required: true, value: String(settings.surgeLimit), inputmode: 'numeric' });
+  const field = (label, input, hint) =>
+    h('label', { class: 'field' }, h('span', { class: 'field-label', text: label }), input, hint ? h('span', { class: 'hint', text: hint }) : null);
+  const form = h(
+    'form',
+    { class: 'admin-settings' },
+    field('Época ativa', season, 'Muda o tema do site, as casas que aparecem e o tipo das casas novas.'),
+    field('Denúncias para ocultar automaticamente', threshold, 'Denúncias de redes diferentes que ocultam uma foto ou comentário até ser revisto. Uma casa precisa de mais 2. Não contam redes cujas denúncias já rejeitaste 2 vezes, e um item que aprovaste depois de denúncias nunca é ocultado automaticamente.'),
+    field('Email de contacto', email, 'Aparece na página Sobre. Deixa vazio para não mostrar.'),
+    field('Publicação', moderation, 'Com aprovação, as casas, fotos e comentários novos só aparecem depois de os aprovares em Denúncias, Por aprovar.'),
+    field('Proteção de pico', surgeLimit, 'Redes diferentes a publicar (casas, fotos ou comentários) numa hora que ligam a aprovação obrigatória durante 6 horas. 0 desliga.'),
+    h('button', { type: 'submit', class: 'button primary', text: 'Guardar' }),
+  );
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const changes = {};
+    if (season.value !== settings.season) changes.season = season.value;
+    if (Number(threshold.value) !== settings.reportThreshold) changes.reportThreshold = Number(threshold.value);
+    if (email.value.trim() !== settings.contactEmail) changes.contactEmail = email.value.trim();
+    if (moderation.value !== settings.moderation) changes.moderation = moderation.value;
+    if (Number(surgeLimit.value) !== settings.surgeLimit) changes.surgeLimit = Number(surgeLimit.value);
+    if (Object.keys(changes).length === 0) {
+      toast('Nada mudou.');
+      return;
+    }
+    if (changes.season) {
+      const ok = await confirmDialog({
+        title: `Mudar para ${SEASON_LABELS[changes.season]}?`,
+        message: 'O site passa a mostrar só as casas desta época. As outras ficam guardadas.',
+        confirmLabel: 'Mudar',
+      });
+      if (!ok) return;
+    }
+    try {
+      const res = await postJson('/api/admin/settings', changes);
+      setSeasonBadge(res.settings.season);
+      toast('Definições guardadas.');
+      render();
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  });
+  fill(content, form);
+}
+
+async function endSurge() {
+  const ok = await confirmDialog({
+    title: 'Desligar a proteção de pico?',
+    message: 'O que for novo volta a ser publicado logo. O que já está à espera continua em Por aprovar.',
+    confirmLabel: 'Desligar',
+  });
+  if (!ok) return;
+  try {
+    await postJson('/api/admin/settings', { endSurge: true });
+    toast('Proteção de pico desligada.');
+    render();
+  } catch (err) {
+    toast(err.message, 'error');
+  }
+}
+
+async function renderRatings(isCurrent) {
+  const data = await getJson('/api/admin/ratings');
+  if (!isCurrent()) return;
+  const decide = async (house, action) => {
+    try {
+      await postJson('/api/admin/ratings', { houseId: house.id, action });
+      toast(action === 'accept' ? 'Avaliações aceites.' : 'Avaliações descartadas.');
+      render();
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  };
+  const average = (house) =>
+    house.rating_count ? `${(house.rating_sum / house.rating_count).toFixed(1).replace('.', ',')} em ${plural(house.rating_count, 'avaliação', 'avaliações')}` : 'sem avaliações';
+  const when = (seconds) => new Date(seconds * 1000).toLocaleString('pt-PT');
+  fill(content,
+    h('p', { class: 'muted', text: 'Quando uma casa recebe muitas avaliações numa hora, as seguintes ficam retidas até decidires. Costuma ser alguém a inflacionar ou a afundar uma casa com vários telemóveis ou VPN.' }),
+    section('Casas com avaliações retidas', data.houses, (house) =>
+      h(
+        'div',
+        { class: 'admin-item' },
+        h(
+          'div',
+          { class: 'admin-item-body' },
+          h('strong', { text: house.title }),
+          h('p', { text: `${plural(house.held_count, 'avaliação retida', 'avaliações retidas')}, média ${String(house.held_average).replace('.', ',')}, de ${plural(house.held_networks, 'rede', 'redes')}` }),
+          h('p', { class: 'admin-meta', text: `Atual: ${average(house)} · ${SEASON_LABELS[house.season] ?? house.season} · entre ${when(house.first_at)} e ${when(house.last_at)}` }),
+          h(
+            'div',
+            { class: 'admin-actions' },
+            button('Aceitar', () => decide(house, 'accept'), 'primary'),
+            button('Descartar', () => decide(house, 'discard'), 'danger'),
+            h('a', { class: 'button secondary', href: `/casa/${house.id}`, target: '_blank', rel: 'noopener', text: 'Abrir' }),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+const TABS = { overview: renderOverview, reports: renderReports, ratings: renderRatings, houses: renderHouses, blocks: renderBlocks, settings: renderSettings };
+
+function openTab(name, view) {
+  tab = name;
+  if (view) reportsView = view;
+  render();
+}
+
+async function render() {
+  const id = ++renderId;
+  const isCurrent = () => id === renderId;
+  blobUrls.splice(0).forEach((u) => URL.revokeObjectURL(u));
+  for (const b of document.querySelectorAll('.admin-tab')) {
+    if (b.dataset.tab === tab) b.setAttribute('aria-current', 'page');
+    else b.removeAttribute('aria-current');
+  }
+  if (!content.firstChild) fill(content, h('p', { class: 'muted', text: 'A carregar…' }));
+  try {
+    await TABS[tab](isCurrent);
+  } catch (err) {
+    if (isCurrent() && token()) fill(content, h('p', { class: 'muted', text: err.message }));
+  }
+}
+
+for (const b of document.querySelectorAll('.admin-tab')) {
+  b.addEventListener('click', () => {
+    fill(content, );
+    openTab(b.dataset.tab);
+  });
+}
+
+loginForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  sessionStorage.setItem(STORAGE_KEY, tokenInput.value.trim());
+  tokenInput.value = '';
+  await start();
+});
+
+logout.addEventListener('click', () => {
+  sessionStorage.removeItem(STORAGE_KEY);
+  showLogin();
+});
+
+async function start() {
+  if (!token()) return showLogin();
+  loginForm.hidden = true;
+  board.hidden = false;
+  logout.hidden = false;
+  await render();
+}
+
+start();

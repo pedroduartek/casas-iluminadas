@@ -1,0 +1,828 @@
+import { env } from 'cloudflare:test';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Env } from '../src/env';
+import { sanitizeJpeg } from '../src/images';
+import { networkOf } from '../src/util';
+import worker from '../src/index';
+import { HUGE_SIDE, PHOTO_WITH_EXIF, PNG, PROGRESSIVE_WITH_COMMENT, THUMB } from './fixtures';
+
+const ORIGIN = 'https://luzes.example';
+const ADMIN = 'test-admin-token-0123456789abcdefghij';
+const testEnv = env as unknown as Env;
+
+let ipCounter = 0;
+function newIp(): string {
+  ipCounter++;
+  return `198.${Math.floor(ipCounter / 250) % 250}.${ipCounter % 250}.7`;
+}
+
+function bytes(b64: string): Uint8Array {
+  return Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+}
+
+let turnstileOk = true;
+let turnstileCalls = 0;
+let turnstileHost = '';
+
+beforeEach(() => {
+  turnstileOk = true;
+  turnstileCalls = 0;
+  turnstileHost = '';
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    const url = input instanceof Request ? input.url : String(input);
+    if (url.startsWith('https://challenges.cloudflare.com/turnstile/v0/siteverify')) {
+      turnstileCalls++;
+      return Response.json({ success: turnstileOk, ...(turnstileHost ? { hostname: turnstileHost } : {}) });
+    }
+    throw new Error(`unexpected outbound fetch: ${url}`);
+  });
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+interface CallOptions {
+  method?: string;
+  ip?: string;
+  origin?: string | null;
+  headers?: Record<string, string>;
+  json?: unknown;
+  form?: FormData;
+  envOverride?: Partial<Env>;
+}
+
+async function call(path: string, opts: CallOptions = {}): Promise<Response> {
+  const headers = new Headers(opts.headers);
+  headers.set('CF-Connecting-IP', opts.ip ?? newIp());
+  if (opts.origin !== null) headers.set('Origin', opts.origin ?? ORIGIN);
+  let body: BodyInit | undefined;
+  if (opts.json !== undefined) {
+    body = JSON.stringify(opts.json);
+    headers.set('Content-Type', 'application/json');
+  } else if (opts.form) {
+    const encoded = new Request('https://x.invalid', { method: 'POST', body: opts.form });
+    const buffer = await encoded.arrayBuffer();
+    headers.set('Content-Type', encoded.headers.get('Content-Type')!);
+    headers.set('Content-Length', String(buffer.byteLength));
+    body = buffer;
+  }
+  const req = new Request(`${ORIGIN}${path}`, { method: opts.method ?? (body ? 'POST' : 'GET'), headers, body });
+  return worker.fetch(req as Request<unknown, IncomingRequestCfProperties>, { ...testEnv, ...opts.envOverride } as Env);
+}
+
+let latSeed = 0;
+function houseForm(fields: Record<string, string> = {}, photos = 0): FormData {
+  latSeed++;
+  const form = new FormData();
+  form.set('title', 'Casa do Pai Natal');
+  form.set('description', 'Luzes todas as noites das 18h às 23h.');
+  form.set('address', 'Rua das Flores 12, 2840-123 Seixal');
+  // Each house far from the others so the duplicate check does not trigger by accident.
+  form.set('lat', String(38.5 + latSeed * 0.01));
+  form.set('lng', String(-9.1 - latSeed * 0.01));
+  form.set('consent', 'yes');
+  form.set('turnstileToken', 'token');
+  for (let i = 0; i < photos; i++) {
+    form.set(`photo${i}`, new File([bytes(PHOTO_WITH_EXIF)], `p${i}.jpg`, { type: 'image/jpeg' }));
+    form.set(`thumb${i}`, new File([bytes(THUMB)], `t${i}.jpg`, { type: 'image/jpeg' }));
+  }
+  for (const [k, v] of Object.entries(fields)) form.set(k, v);
+  return form;
+}
+
+async function createHouse(fields: Record<string, string> = {}, photos = 0): Promise<string> {
+  const res = await call('/api/houses', { form: houseForm(fields, photos) });
+  expect(res.status).toBe(201);
+  return ((await res.json()) as { id: string }).id;
+}
+
+async function getHouse(id: string): Promise<any> {
+  const res = await call(`/api/houses/${id}`);
+  expect(res.status).toBe(200);
+  return res.json();
+}
+
+describe('houses', () => {
+  it('creates, lists and shows a house', async () => {
+    const id = await createHouse({ title: '  Casa   <b>bonita</b>  ' });
+    const data = await getHouse(id);
+    expect(data.house.title).toBe('Casa <b>bonita</b>');
+    expect(data.house.rating).toBeNull();
+    expect(data.photos).toEqual([]);
+
+    const list = await call(`/api/houses?bbox=${data.house.lng - 0.001},${data.house.lat - 0.001},${data.house.lng + 0.001},${data.house.lat + 0.001}`);
+    const body = (await list.json()) as any;
+    expect(body.houses.map((h: any) => h.id)).toEqual([id]);
+    expect(list.headers.get('X-Content-Type-Options')).toBe('nosniff');
+  });
+
+  it('rejects an invalid bbox and unknown ids', async () => {
+    expect((await call('/api/houses?bbox=1,2,3')).status).toBe(400);
+    expect((await call('/api/houses?bbox=10,0,5,1')).status).toBe(400);
+    expect((await call('/api/houses/AAAAAAAAAAAA')).status).toBe(404);
+    expect((await call('/api/houses/../../etc')).status).toBe(404);
+  });
+
+  it('stores photos without metadata and serves them', async () => {
+    const id = await createHouse({}, 2);
+    const data = await getHouse(id);
+    expect(data.photos).toHaveLength(2);
+    expect(data.house.photoCount).toBe(2);
+    const photo = data.photos[0];
+    expect(photo.width).toBe(64);
+    expect(photo.height).toBe(48);
+
+    const res = await call(`/photos/${photo.id}.jpg`);
+    expect(res.status).toBe(200);
+    expect(res.headers.get('Content-Type')).toBe('image/jpeg');
+    const stored = new TextDecoder('latin1').decode(await res.arrayBuffer());
+    expect(stored).not.toContain('SecretCameraMaker');
+    expect(stored).not.toContain('secret-comment');
+    expect(stored).not.toContain('Exif');
+
+    const thumb = await call(`/photos/${photo.id}-t.jpg`);
+    expect(thumb.status).toBe(200);
+    const etag = thumb.headers.get('ETag')!;
+    const cached = await call(`/photos/${photo.id}-t.jpg`, { headers: { 'If-None-Match': etag } });
+    expect(cached.status).toBe(304);
+  });
+
+  it('sets the cover to the first photo', async () => {
+    const id = await createHouse({}, 1);
+    const data = await getHouse(id);
+    const list = (await (await call(`/api/houses?bbox=${data.house.lng - 0.001},${data.house.lat - 0.001},${data.house.lng + 0.001},${data.house.lat + 0.001}`)).json()) as any;
+    expect(list.houses[0].cover).toBe(data.photos[0].id);
+  });
+
+  it('rejects files that are not JPEG or too large in pixels', async () => {
+    const png = houseForm();
+    png.set('photo0', new File([bytes(PNG)], 'x.png'));
+    png.set('thumb0', new File([bytes(THUMB)], 't.jpg'));
+    expect((await call('/api/houses', { form: png })).status).toBe(400);
+
+    const huge = houseForm();
+    huge.set('photo0', new File([bytes(HUGE_SIDE)], 'x.jpg'));
+    huge.set('thumb0', new File([bytes(THUMB)], 't.jpg'));
+    expect((await call('/api/houses', { form: huge })).status).toBe(400);
+
+    const tooMany = houseForm({}, 1);
+    tooMany.set('photo7', new File([bytes(THUMB)], 'x.jpg'));
+    expect((await call('/api/houses', { form: tooMany })).status).toBe(400);
+  });
+
+  it('adds photos to an existing house', async () => {
+    const id = await createHouse();
+    const form = new FormData();
+    form.set('consent', 'yes');
+    form.set('turnstileToken', 'token');
+    form.set('photo0', new File([bytes(PHOTO_WITH_EXIF)], 'p.jpg'));
+    form.set('thumb0', new File([bytes(THUMB)], 't.jpg'));
+    const res = await call(`/api/houses/${id}/photos`, { form });
+    expect(res.status).toBe(201);
+    expect((await getHouse(id)).house.photoCount).toBe(1);
+  });
+
+  it('validates text fields', async () => {
+    expect((await call('/api/houses', { form: houseForm({ title: 'ab' }) })).status).toBe(400);
+    expect((await call('/api/houses', { form: houseForm({ title: 'Visita www.spam.com' }) })).status).toBe(400);
+    expect((await call('/api/houses', { form: houseForm({ description: 'liga 912 345 678' }) })).status).toBe(400);
+    expect((await call('/api/houses', { form: houseForm({ lat: '91' }) })).status).toBe(400);
+    expect((await call('/api/houses', { form: houseForm({ lng: 'abc' }) })).status).toBe(400);
+    expect((await call('/api/houses', { form: houseForm({ consent: 'no' }) })).status).toBe(400);
+  });
+
+  it('warns about a house already registered at the same spot', async () => {
+    const id = await createHouse();
+    const { house } = await getHouse(id);
+    const near = { lat: String(house.lat + 0.00005), lng: String(house.lng) };
+    const res = await call('/api/houses', { form: houseForm(near) });
+    expect(res.status).toBe(409);
+    expect(((await res.json()) as any).error.existing.id).toBe(id);
+    latSeed--;
+    expect((await call('/api/houses', { form: houseForm({ ...near, confirmNotDuplicate: 'yes' }) })).status).toBe(201);
+  });
+});
+
+describe('abuse protection', () => {
+  it('requires the request to come from the site', async () => {
+    expect((await call('/api/houses', { form: houseForm(), origin: null })).status).toBe(403);
+    expect((await call('/api/houses', { form: houseForm(), origin: 'https://evil.example' })).status).toBe(403);
+    const allowed = await call('/api/houses', {
+      form: houseForm(),
+      origin: 'https://www.luzes.example',
+      envOverride: { ALLOWED_ORIGINS: 'https://www.luzes.example' },
+    });
+    expect(allowed.status).toBe(201);
+  });
+
+  it('rejects a failed or missing Turnstile check and writes nothing', async () => {
+    turnstileOk = false;
+    const form = houseForm({ title: 'Casa do robô' });
+    const { lat, lng } = { lat: Number(form.get('lat')), lng: Number(form.get('lng')) };
+    expect((await call('/api/houses', { form })).status).toBe(403);
+    turnstileOk = true;
+    expect((await call('/api/houses', { form: houseForm({ turnstileToken: '' }) })).status).toBe(400);
+    const list = (await (await call(`/api/houses?bbox=${lng - 0.001},${lat - 0.001},${lng + 0.001},${lat + 0.001}`)).json()) as any;
+    expect(list.houses).toEqual([]);
+  });
+
+  it('rejects the honeypot without calling Turnstile', async () => {
+    expect((await call('/api/houses', { form: houseForm({ website: 'http://bot' }) })).status).toBe(400);
+    expect(turnstileCalls).toBe(0);
+  });
+
+  it('rate limits house creation per IP', async () => {
+    const ip = newIp();
+    for (let i = 0; i < 5; i++) {
+      expect((await call('/api/houses', { form: houseForm(), ip })).status).toBe(201);
+    }
+    const res = await call('/api/houses', { form: houseForm(), ip });
+    expect(res.status).toBe(429);
+    expect(Number(res.headers.get('Retry-After'))).toBeGreaterThan(0);
+    expect((await call('/api/houses', { form: houseForm(), ip: newIp() })).status).toBe(201);
+  });
+
+  it('refuses writes when secrets are missing', async () => {
+    const res = await call('/api/houses', { form: houseForm(), envOverride: { HASH_SALT: '' } });
+    expect(res.status).toBe(503);
+    const noCaptcha = await call('/api/houses', { form: houseForm(), envOverride: { TURNSTILE_SECRET_KEY: '' } });
+    expect(noCaptcha.status).toBe(503);
+  });
+
+  it('rejects requests without a body length and wrong content types', async () => {
+    const id = await createHouse();
+    const res = await call(`/api/houses/${id}/comments`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain' },
+    });
+    expect(res.status).toBe(415);
+    expect((await call('/api/houses', { method: 'PUT' })).status).toBe(405);
+  });
+});
+
+describe('comments', () => {
+  it('adds a comment and blocks spam and repeats', async () => {
+    const id = await createHouse();
+    const ip = newIp();
+    const ok = await call(`/api/houses/${id}/comments`, {
+      ip,
+      json: { author: '', body: 'Que bonito, vale mesmo a visita!', turnstileToken: 't' },
+    });
+    expect(ok.status).toBe(201);
+    expect(((await ok.json()) as any).comment.author).toBe('Anónimo');
+
+    const repeat = await call(`/api/houses/${id}/comments`, { ip, json: { body: 'que   BONITO, vale mesmo a visita!', turnstileToken: 't' } });
+    expect(repeat.status).toBe(409);
+
+    const spam = await call(`/api/houses/${id}/comments`, { json: { body: 'Compra em https://x.ru', turnstileToken: 't' } });
+    expect(spam.status).toBe(400);
+
+    const data = await getHouse(id);
+    expect(data.comments).toHaveLength(1);
+    expect(data.house.commentCount).toBe(1);
+  });
+
+  it('rate limits comments', async () => {
+    const id = await createHouse();
+    const ip = newIp();
+    for (let i = 0; i < 6; i++) {
+      const res = await call(`/api/houses/${id}/comments`, { ip, json: { body: `Comentário ${'!'.repeat(i + 1)}`, turnstileToken: 't' } });
+      expect(res.status).toBe(201);
+    }
+    const res = await call(`/api/houses/${id}/comments`, { ip, json: { body: 'Mais um', turnstileToken: 't' } });
+    expect(res.status).toBe(429);
+  });
+});
+
+describe('ratings', () => {
+  it('keeps one rating per device and averages them', async () => {
+    const id = await createHouse();
+    const device = 'device-aaaaaaaaaaaaaaaa';
+    let res = await call(`/api/houses/${id}/rating`, { json: { stars: 2, deviceId: device, turnstileToken: 't' } });
+    expect(res.status).toBe(200);
+    res = await call(`/api/houses/${id}/rating`, { json: { stars: 4, deviceId: device, turnstileToken: 't' } });
+    expect(await res.json()).toMatchObject({ rating: 4, ratingCount: 1 });
+    res = await call(`/api/houses/${id}/rating`, { json: { stars: 5, deviceId: 'device-bbbbbbbbbbbbbbbb', turnstileToken: 't' } });
+    expect(await res.json()).toMatchObject({ rating: 4.5, ratingCount: 2 });
+  });
+
+  it('rejects invalid stars and device ids', async () => {
+    const id = await createHouse();
+    for (const stars of [0, 6, 2.5, '5']) {
+      const res = await call(`/api/houses/${id}/rating`, { json: { stars, deviceId: 'device-aaaaaaaaaaaaaaaa', turnstileToken: 't' } });
+      expect(res.status).toBe(400);
+    }
+    const res = await call(`/api/houses/${id}/rating`, { json: { stars: 3, deviceId: 'x', turnstileToken: 't' } });
+    expect(res.status).toBe(400);
+  });
+});
+
+describe('reports and moderation', () => {
+  it('hides a comment after reports from three different networks', async () => {
+    const id = await createHouse();
+    const created = (await (await call(`/api/houses/${id}/comments`, { json: { body: 'Comentário mau', turnstileToken: 't' } })).json()) as any;
+    const commentId = created.comment.id;
+    const sameIp = newIp();
+    const report = (ip: string) =>
+      call('/api/reports', { ip, json: { type: 'comment', id: commentId, reason: 'spam', turnstileToken: 't' } });
+
+    expect(await (await report(sameIp)).json()).toMatchObject({ counted: true });
+    expect(await (await report(sameIp)).json()).toMatchObject({ counted: false });
+    expect((await report(newIp())).status).toBe(200);
+    expect((await getHouse(id)).comments).toHaveLength(1);
+    expect((await report(newIp())).status).toBe(200);
+    const after = await getHouse(id);
+    expect(after.comments).toHaveLength(0);
+    expect(after.house.commentCount).toBe(0);
+  });
+
+  it('hides a house and its photos once reported enough', async () => {
+    const id = await createHouse({}, 1);
+    const photoId = (await getHouse(id)).photos[0].id;
+    for (let i = 0; i < 5; i++) {
+      await call('/api/reports', { json: { type: 'house', id, reason: 'people', turnstileToken: 't' } });
+    }
+    expect((await call(`/api/houses/${id}`)).status).toBe(404);
+    expect((await call(`/photos/${photoId}.jpg`)).status).toBe(404);
+  });
+
+  it('rejects unknown report reasons and targets', async () => {
+    expect((await call('/api/reports', { json: { type: 'house', id: 'AAAAAAAAAAAA', reason: 'spam', turnstileToken: 't' } })).status).toBe(404);
+    expect((await call('/api/reports', { json: { type: 'user', id: 'AAAAAAAAAAAA', reason: 'spam', turnstileToken: 't' } })).status).toBe(400);
+    const id = await createHouse();
+    expect((await call('/api/reports', { json: { type: 'house', id, reason: 'boring', turnstileToken: 't' } })).status).toBe(400);
+  });
+
+  it('lets the admin restore and delete, and locks out guessing', async () => {
+    const id = await createHouse({}, 1);
+    const photoId = (await getHouse(id)).photos[0].id;
+    const auth = { Authorization: `Bearer ${ADMIN}` };
+
+    expect((await call('/api/admin/queue')).status).toBe(401);
+
+    await call('/api/admin/moderate', { headers: auth, json: { type: 'photo', id: photoId, action: 'hide' } });
+    expect((await call(`/photos/${photoId}.jpg`)).status).toBe(404);
+    const hidden = (await (await call('/api/admin/queue?view=hidden', { headers: auth })).json()) as any;
+    expect(hidden.photos.map((p: any) => p.id)).toContain(photoId);
+    expect((await call(`/api/admin/photos/${photoId}-t.jpg`, { headers: auth })).status).toBe(200);
+
+    await call('/api/admin/moderate', { headers: auth, json: { type: 'photo', id: photoId, action: 'show' } });
+    expect((await call(`/photos/${photoId}.jpg`)).status).toBe(200);
+
+    const del = await call('/api/admin/moderate', { headers: auth, json: { type: 'house', id, action: 'delete' } });
+    expect(del.status).toBe(200);
+    expect((await call(`/api/houses/${id}`)).status).toBe(404);
+    expect(await testEnv.PHOTOS.get(`h/${id}/${photoId}.jpg`)).toBeNull();
+
+    const ip = newIp();
+    for (let i = 0; i < 10; i++) {
+      expect((await call('/api/admin/queue', { ip, headers: { Authorization: 'Bearer wrong' } })).status).toBe(401);
+    }
+    expect((await call('/api/admin/queue', { ip, headers: auth })).status).toBe(429);
+  });
+
+  it('turns admin off when the token is short', async () => {
+    const res = await call('/api/admin/queue', { headers: { Authorization: 'Bearer short' }, envOverride: { ADMIN_TOKEN: 'short' } });
+    expect(res.status).toBe(404);
+  });
+});
+
+describe('sanitizeJpeg', () => {
+  it('rejects truncated and non-JPEG data', () => {
+    const photo = bytes(PHOTO_WITH_EXIF);
+    expect(() => sanitizeJpeg(photo.subarray(0, 40), 4000)).toThrow();
+    expect(() => sanitizeJpeg(photo.subarray(0, photo.length - 2), 4000)).toThrow();
+    expect(() => sanitizeJpeg(bytes(PNG), 4000)).toThrow();
+    expect(() => sanitizeJpeg(new Uint8Array([0xff, 0xd8, 0xff, 0xd9]), 4000)).toThrow();
+  });
+
+  it('keeps the image data and drops metadata', () => {
+    const photo = bytes(PHOTO_WITH_EXIF);
+    const clean = sanitizeJpeg(photo, 4000);
+    expect(clean.data.length).toBeLessThan(photo.length);
+    expect(clean.width).toBe(64);
+    expect(clean.data[0]).toBe(0xff);
+    expect(clean.data[clean.data.length - 1]).toBe(0xd9);
+  });
+});
+
+describe('review fixes', () => {
+  it('groups IPv6 addresses by /64 network', () => {
+    expect(networkOf('203.0.113.9')).toBe('203.0.113.9');
+    expect(networkOf('2001:db8:aa:bb:1:2:3:4')).toBe('2001:db8:aa:bb::/64');
+    expect(networkOf('2001:0db8:00aa:00bb::9')).toBe('2001:db8:aa:bb::/64');
+    expect(networkOf('2001:db8::1')).toBe('2001:db8:0:0::/64');
+  });
+
+  it('shares rate limits across one IPv6 /64', async () => {
+    const id = await createHouse();
+    for (let i = 0; i < 6; i++) {
+      const res = await call(`/api/houses/${id}/comments`, { ip: `2001:db8:77:1::${i + 1}`, json: { body: `Olá ${i}`, turnstileToken: 't' } });
+      expect(res.status).toBe(201);
+    }
+    const res = await call(`/api/houses/${id}/comments`, { ip: '2001:db8:77:1:ffff::1', json: { body: 'Mais', turnstileToken: 't' } });
+    expect(res.status).toBe(429);
+  });
+
+  it('does not spend rate limits on requests that fail Turnstile', async () => {
+    const id = await createHouse();
+    const ip = newIp();
+    turnstileOk = false;
+    for (let i = 0; i < 10; i++) {
+      expect((await call(`/api/houses/${id}/comments`, { ip, json: { body: `Bot ${i}`, turnstileToken: 't' } })).status).toBe(403);
+    }
+    turnstileOk = true;
+    expect((await call(`/api/houses/${id}/comments`, { ip, json: { body: 'Pessoa real', turnstileToken: 't' } })).status).toBe(201);
+  });
+
+  it('caps ratings per network but lets a device change its own', async () => {
+    const id = await createHouse();
+    const ip = newIp();
+    const rate = (deviceId: string, stars: number) =>
+      call(`/api/houses/${id}/rating`, { ip, json: { stars, deviceId, turnstileToken: 't' } });
+    for (const d of ['a', 'b', 'c']) expect((await rate(`device-${d.repeat(16)}`, 5)).status).toBe(200);
+    expect((await rate(`device-${'d'.repeat(16)}`, 5)).status).toBe(409);
+    const again = await rate(`device-${'a'.repeat(16)}`, 2);
+    expect(again.status).toBe(200);
+    expect(await again.json()).toMatchObject({ ratingCount: 3, rating: 4 });
+  });
+
+  it('allows short repeated comments from one network', async () => {
+    const id = await createHouse();
+    const ip = newIp();
+    expect((await call(`/api/houses/${id}/comments`, { ip, json: { body: 'Lindo!', turnstileToken: 't' } })).status).toBe(201);
+    expect((await call(`/api/houses/${id}/comments`, { ip, json: { body: 'Lindo!', turnstileToken: 't' } })).status).toBe(201);
+  });
+
+  it('never auto-hides an item a moderator approved', async () => {
+    const id = await createHouse();
+    const auth = { Authorization: `Bearer ${ADMIN}` };
+    const reportIt = () => call('/api/reports', { json: { type: 'house', id, reason: 'spam', turnstileToken: 't' } });
+    for (let i = 0; i < 5; i++) await reportIt();
+    expect((await call(`/api/houses/${id}`)).status).toBe(404);
+
+    await call('/api/admin/moderate', { headers: auth, json: { type: 'house', id, action: 'show' } });
+    expect((await call(`/api/houses/${id}`)).status).toBe(200);
+    const reported = (await (await call('/api/admin/queue?view=reported', { headers: auth })).json()) as any;
+    expect(reported.houses.map((h: any) => h.id)).not.toContain(id);
+
+    for (let i = 0; i < 3; i++) await reportIt();
+    expect((await call(`/api/houses/${id}`)).status).toBe(200);
+    const again = (await (await call('/api/admin/queue?view=reported', { headers: auth })).json()) as any;
+    expect(again.houses.map((h: any) => h.id)).toContain(id);
+  });
+
+  it('rejects prototype keys as types and views', async () => {
+    const id = await createHouse();
+    for (const type of ['constructor', 'toString', '__proto__']) {
+      expect((await call('/api/reports', { json: { type, id, reason: 'spam', turnstileToken: 't' } })).status).toBe(400);
+    }
+    const auth = { Authorization: `Bearer ${ADMIN}` };
+    expect((await call('/api/admin/queue?view=constructor', { headers: auth })).status).toBe(400);
+    expect((await call('/api/admin/moderate', { headers: auth, json: { type: 'constructor', id, action: 'hide' } })).status).toBe(400);
+  });
+
+  it('caps JSON bodies that arrive without a Content-Length', async () => {
+    const id = await createHouse();
+    const big = new TextEncoder().encode(JSON.stringify({ body: 'x'.repeat(40_000) }));
+    const stream = new ReadableStream({
+      start(controller) {
+        for (let i = 0; i < big.length; i += 4096) controller.enqueue(big.subarray(i, i + 4096));
+        controller.close();
+      },
+    });
+    const req = new Request(`${ORIGIN}/api/houses/${id}/comments`, {
+      method: 'POST',
+      headers: { Origin: ORIGIN, 'Content-Type': 'application/json', 'CF-Connecting-IP': newIp() },
+      body: stream,
+      // @ts-expect-error duplex is required for stream bodies
+      duplex: 'half',
+    });
+    expect(req.headers.get('Content-Length')).toBeNull();
+    const res = await worker.fetch(req as Request<unknown, IncomingRequestCfProperties>, testEnv);
+    expect(res.status).toBe(413);
+  });
+
+  it('strips metadata hidden between progressive scans and refuses trailing data', () => {
+    const progressive = bytes(PROGRESSIVE_WITH_COMMENT);
+    expect(new TextDecoder('latin1').decode(progressive)).toContain('secret-between-scans');
+    const clean = sanitizeJpeg(progressive, 4000);
+    expect(new TextDecoder('latin1').decode(clean.data)).not.toContain('secret-between-scans');
+    expect(clean.width).toBe(40);
+    expect(clean.data[clean.data.length - 1]).toBe(0xd9);
+
+    const withTrailer = new Uint8Array([...bytes(THUMB), ...new TextEncoder().encode('<html>payload</html>')]);
+    expect(() => sanitizeJpeg(withTrailer, 4000)).toThrow();
+  });
+});
+
+describe('seasons and admin board', () => {
+  const auth = { Authorization: `Bearer ${ADMIN}` };
+  const setSeason = async (season: string) => {
+    const res = await call('/api/admin/settings', { headers: auth, json: { season } });
+    expect(res.status).toBe(200);
+  };
+  afterEach(async () => {
+    await testEnv.DB.prepare(`UPDATE settings SET value = 'christmas' WHERE key = 'season'`).run();
+    await testEnv.DB.prepare(`DELETE FROM settings WHERE key NOT IN ('season', 'surge_limit')`).run();
+  });
+
+  it('registers houses in the active season and lists only that season', async () => {
+    const christmas = await createHouse();
+    expect((await getHouse(christmas)).house).toMatchObject({ season: 'christmas', inSeason: true });
+
+    await setSeason('halloween');
+    const config = (await (await call('/api/config')).json()) as any;
+    expect(config.season).toBe('halloween');
+    // The client cannot pick the season.
+    const halloween = await createHouse({ season: 'christmas' });
+    const data = await getHouse(halloween);
+    expect(data.house.season).toBe('halloween');
+
+    const near = (h: any) => `/api/houses?bbox=${h.lng - 0.001},${h.lat - 0.001},${h.lng + 0.001},${h.lat + 0.001}`;
+    const listed = (await (await call(near(data.house))).json()) as any;
+    expect(listed.houses.map((h: any) => h.id)).toEqual([halloween]);
+    const old = (await getHouse(christmas)).house;
+    expect(old.inSeason).toBe(false);
+    expect(((await (await call(near(old))).json()) as any).houses).toEqual([]);
+  });
+
+  it('refuses comments, ratings and photos on houses from another season but takes reports', async () => {
+    const id = await createHouse();
+    await setSeason('halloween');
+    const comment = await call(`/api/houses/${id}/comments`, { json: { body: 'Muito bonita', turnstileToken: 't' } });
+    expect(comment.status).toBe(409);
+    expect(((await comment.json()) as any).error.code).toBe('out_of_season');
+    const rate = await call(`/api/houses/${id}/rating`, {
+      json: { stars: 5, deviceId: 'device-0123456789abcdef', turnstileToken: 't' },
+    });
+    expect(rate.status).toBe(409);
+    const form = new FormData();
+    form.set('consent', 'yes');
+    form.set('turnstileToken', 't');
+    form.set('photo0', new File([bytes(PHOTO_WITH_EXIF)], 'p.jpg', { type: 'image/jpeg' }));
+    form.set('thumb0', new File([bytes(THUMB)], 't.jpg', { type: 'image/jpeg' }));
+    expect((await call(`/api/houses/${id}/photos`, { form })).status).toBe(409);
+    const reported = await call('/api/reports', { json: { type: 'house', id, reason: 'not_seasonal', turnstileToken: 't' } });
+    expect(reported.status).toBe(200);
+  });
+
+  it('allows the same spot in each season', async () => {
+    const at = { lat: '39.9001', lng: '-8.4001' };
+    await createHouse(at);
+    await setSeason('halloween');
+    await createHouse(at);
+  });
+
+  it('uses the report threshold from the settings', async () => {
+    expect((await call('/api/admin/settings', { headers: auth, json: { reportThreshold: 0 } })).status).toBe(400);
+    expect((await call('/api/admin/settings', { headers: auth, json: { reportThreshold: 1 } })).status).toBe(200);
+    const id = await createHouse();
+    const posted = await call(`/api/houses/${id}/comments`, { json: { body: 'Comentário', turnstileToken: 't' } });
+    const commentId = ((await posted.json()) as any).comment.id;
+    await call('/api/reports', { json: { type: 'comment', id: commentId, reason: 'spam', turnstileToken: 't' } });
+    expect((await getHouse(id)).comments).toEqual([]);
+    // A whole house needs two more reports than the threshold.
+    for (let i = 0; i < 2; i++) await call('/api/reports', { json: { type: 'house', id, reason: 'spam', turnstileToken: 't' } });
+    expect((await call(`/api/houses/${id}`)).status).toBe(200);
+    await call('/api/reports', { json: { type: 'house', id, reason: 'spam', turnstileToken: 't' } });
+    expect((await call(`/api/houses/${id}`)).status).toBe(404);
+  });
+
+  it('validates settings and keeps a log', async () => {
+    expect((await call('/api/admin/settings', { headers: auth, json: { season: 'easter' } })).status).toBe(400);
+    expect((await call('/api/admin/settings', { headers: auth, json: { contactEmail: 'not an email' } })).status).toBe(400);
+    expect((await call('/api/admin/settings', { headers: auth, json: {} })).status).toBe(400);
+    const ok = await call('/api/admin/settings', { headers: auth, json: { contactEmail: 'ola@luzes.example' } });
+    expect(((await ok.json()) as any).settings.contactEmail).toBe('ola@luzes.example');
+    expect(((await (await call('/api/config')).json()) as any).contactEmail).toBe('ola@luzes.example');
+    const log = (await (await call('/api/admin/log', { headers: auth })).json()) as any;
+    expect(log.entries[0]).toMatchObject({ action: 'settings' });
+    const foreign = await call('/api/admin/settings', { headers: auth, origin: 'https://evil.example', json: { season: 'halloween' } });
+    expect(foreign.status).toBe(403);
+  });
+
+  it('blocks a network and can hide everything it published', async () => {
+    const ip = newIp();
+    const id = await createHouse();
+    const commented = await call(`/api/houses/${id}/comments`, { ip, json: { body: 'Comentário de spam', turnstileToken: 't' } });
+    const commentId = ((await commented.json()) as any).comment.id;
+    const otherHouse = (await (await call('/api/houses', { ip, form: houseForm() })).json()) as any;
+
+    const blocked = await call('/api/admin/block', {
+      headers: auth,
+      json: { type: 'comment', id: commentId, reason: 'spam test', hideAll: true },
+    });
+    expect(blocked.status).toBe(200);
+    expect((await getHouse(id)).comments).toEqual([]);
+    expect((await call(`/api/houses/${otherHouse.id}`)).status).toBe(404);
+
+    const again = await call(`/api/houses/${id}/comments`, { ip, json: { body: 'Outra vez', turnstileToken: 't' } });
+    expect(again.status).toBe(403);
+    expect(((await again.json()) as any).error.code).toBe('blocked');
+
+    const blocks = (await (await call('/api/admin/blocks', { headers: auth })).json()) as any;
+    const entry = blocks.blocks.find((b: any) => b.reason === 'spam test');
+    expect(entry).toMatchObject({ comments: 1, houses: 1 });
+    expect((await call('/api/admin/unblock', { headers: auth, json: { hash: entry.hash } })).status).toBe(200);
+    expect((await call(`/api/houses/${id}/comments`, { ip, json: { body: 'Agora sim', turnstileToken: 't' } })).status).toBe(201);
+  });
+
+  it('searches and edits houses', async () => {
+    const id = await createHouse({ title: 'Casa 100% única_xyz' });
+    const search = (q: string, extra = '') => call(`/api/admin/houses?q=${encodeURIComponent(q)}${extra}`, { headers: auth });
+    const found = (await (await search('100% única_xyz', '&status=all')).json()) as any;
+    expect(found.houses.map((h: any) => h.id)).toEqual([id]);
+    expect(((await (await search('%_%')).json()) as any).houses).toEqual([]);
+    expect((await call('/api/admin/houses?season=easter', { headers: auth })).status).toBe(400);
+
+    const edit = await call(`/api/admin/houses/${id}`, {
+      headers: auth,
+      json: { title: 'Casa corrigida', description: '', address: 'Rua Nova 1', lat: 40.1, lng: -8.2, season: 'halloween' },
+    });
+    expect(edit.status).toBe(200);
+    expect((await getHouse(id)).house).toMatchObject({ title: 'Casa corrigida', season: 'halloween', lat: 40.1, lng: -8.2 });
+    const short = await call(`/api/admin/houses/${id}`, { headers: auth, json: { title: 'x', lat: 1, lng: 1, season: 'christmas' } });
+    expect(short.status).toBe(400);
+  });
+
+  it('finds 12-letter titles, warns on duplicate edits and logs only real edits', async () => {
+    const id = await createHouse({ title: 'Luzesdonatal' });
+    const found = (await (await call('/api/admin/houses?q=Luzesdonatal', { headers: auth })).json()) as any;
+    expect(found.houses.map((h: any) => h.id)).toEqual([id]);
+
+    const other = (await getHouse(await createHouse())).house;
+    const move = { title: 'Luzesdonatal', description: '', address: '', lat: other.lat, lng: other.lng, season: 'christmas' };
+    const dup = await call(`/api/admin/houses/${id}`, { headers: auth, json: move });
+    expect(dup.status).toBe(409);
+    expect((await call(`/api/admin/houses/${id}`, { headers: auth, json: { ...move, confirmNotDuplicate: true } })).status).toBe(200);
+
+    await call('/api/admin/moderate', { headers: auth, json: { type: 'house', id, action: 'delete' } });
+    const before = ((await (await call('/api/admin/log', { headers: auth })).json()) as any).entries[0].id;
+    expect((await call(`/api/admin/houses/${id}`, { headers: auth, json: { ...move, confirmNotDuplicate: true } })).status).toBe(404);
+    expect(((await (await call('/api/admin/log', { headers: auth })).json()) as any).entries[0].id).toBe(before);
+  });
+
+  it('reports overview stats', async () => {
+    await createHouse();
+    const stats = (await (await call('/api/admin/stats', { headers: auth })).json()) as any;
+    expect(stats.settings.season).toBe('christmas');
+    expect(stats.seasons.christmas.visible).toBeGreaterThan(0);
+    expect(stats.seasons.halloween).toBeDefined();
+    expect(stats.totals.houses_24h).toBeGreaterThan(0);
+    expect((await call('/api/admin/stats')).status).toBe(401);
+  });
+});
+
+describe('abuse controls', () => {
+  const auth = { Authorization: `Bearer ${ADMIN}` };
+  const settings = (json: Record<string, unknown>) => call('/api/admin/settings', { headers: auth, json });
+  const comment = (houseId: string, body: string, ip?: string) =>
+    call(`/api/houses/${houseId}/comments`, { ip, json: { body, turnstileToken: 't' } });
+  const report = (type: string, id: string, ip: string, reason = 'spam') =>
+    call('/api/reports', { ip, json: { type, id, reason, turnstileToken: 't' } });
+  afterEach(async () => {
+    await testEnv.DB.prepare(`DELETE FROM settings WHERE key NOT IN ('season', 'surge_limit')`).run();
+    await testEnv.DB.prepare(`UPDATE settings SET value = '0' WHERE key = 'surge_limit'`).run();
+  });
+
+  it('refuses disguised contacts and ads', async () => {
+    const id = await createHouse();
+    for (const body of ['Segue @lojadasluzes', 'Liga 9 1 2 3 4 5 6 7 8', 'vejam lojaluzes ponto com', 'Temos promoção hoje', 'Fala no whatsapp']) {
+      expect((await comment(id, body)).status).toBe(400);
+    }
+    expect((await comment(id, 'Lindo, 10 em 10! Vimos às 21h.')).status).toBe(201);
+    for (const body of [
+      'Luzes ligadas de 01/12/2026 a 06/01/2027, das 18h às 23h.',
+      'Sigam a rua até ao fim, é a última casa.',
+      'Está no ponto com estas luzes todas!',
+      'Encomendas de bolos à parte, a casa é linda.',
+    ]) {
+      expect((await comment(id, body)).status).toBe(201);
+    }
+    for (const body of ['Liga 912-345-678', '+351 21 234 5678', 'loja ponto com']) {
+      expect((await comment(id, body)).status).toBe(400);
+    }
+  });
+
+  it('does not let one device freeze a house by re-rating', async () => {
+    const id = await createHouse();
+    const ip = newIp();
+    for (let i = 0; i < 15; i++) {
+      const res = await call(`/api/houses/${id}/rating`, {
+        ip,
+        json: { stars: (i % 5) + 1, deviceId: 'device-rerate-000001', turnstileToken: 't' },
+      });
+      expect(((await res.json()) as any).held).toBe(false);
+    }
+  });
+
+  it('holds insults for review instead of refusing them', async () => {
+    const id = await createHouse();
+    const res = await comment(id, 'Que 0t4rio fez isto');
+    expect(res.status).toBe(201);
+    expect(((await res.json()) as any).pending).toBe(true);
+    expect((await getHouse(id)).comments).toEqual([]);
+    const queue = (await (await call('/api/admin/queue?view=pending', { headers: auth })).json()) as any;
+    const held = queue.comments.find((c: any) => c.house_id === id);
+    expect(held).toBeDefined();
+    await call('/api/admin/moderate', { headers: auth, json: { type: 'comment', id: held.id, action: 'show' } });
+    expect((await getHouse(id)).comments).toHaveLength(1);
+  });
+
+  it('holds new content in approval mode', async () => {
+    expect((await settings({ moderation: 'review' })).status).toBe(200);
+    const res = await call('/api/houses', { form: houseForm({}, 1) });
+    const created = (await res.json()) as any;
+    expect(created.pending).toBe(true);
+    expect((await call(`/api/houses/${created.id}`)).status).toBe(404);
+    const queue = (await (await call('/api/admin/queue?view=pending', { headers: auth })).json()) as any;
+    expect(queue.houses.map((h: any) => h.id)).toContain(created.id);
+    // The photos of a held house are held too, so the moderator sees each one before it goes public.
+    const photo = queue.photos.find((p: any) => p.house_id === created.id);
+    expect(photo).toBeDefined();
+    await call('/api/admin/moderate', { headers: auth, json: { type: 'house', id: created.id, action: 'show' } });
+    expect((await getHouse(created.id)).photos).toHaveLength(0);
+    await call('/api/admin/moderate', { headers: auth, json: { type: 'photo', id: photo.id, action: 'show' } });
+    expect((await getHouse(created.id)).photos).toHaveLength(1);
+    expect(((await (await call('/api/admin/stats', { headers: auth })).json()) as any).totals.pending_items).toBe(0);
+  });
+
+  it('switches on surge protection and lets the admin end it', async () => {
+    await createHouse();
+    expect((await settings({ surgeLimit: 1 })).status).toBe(200);
+    const held = (await (await call('/api/houses', { form: houseForm() })).json()) as any;
+    expect(held.pending).toBe(true);
+    const stats = (await (await call('/api/admin/stats', { headers: auth })).json()) as any;
+    expect(stats.settings.surgeUntil).toBeGreaterThan(Date.now() / 1000);
+    expect((await settings({ endSurge: true, surgeLimit: 0 })).status).toBe(200);
+    const open = (await (await call('/api/houses', { form: houseForm() })).json()) as any;
+    expect(open.pending).toBe(false);
+  });
+
+  it('does not let a network rate the house it registered', async () => {
+    const ip = newIp();
+    const created = (await (await call('/api/houses', { ip, form: houseForm() })).json()) as any;
+    const res = await call(`/api/houses/${created.id}/rating`, {
+      ip,
+      json: { stars: 5, deviceId: 'device-own-house-0001', turnstileToken: 't' },
+    });
+    expect(res.status).toBe(403);
+    expect(((await res.json()) as any).error.code).toBe('own_house');
+  });
+
+  it('holds a burst of ratings until the admin accepts them', async () => {
+    const id = await createHouse();
+    const rate = (i: number) =>
+      call(`/api/houses/${id}/rating`, { json: { stars: 5, deviceId: `device-burst-${String(i).padStart(6, '0')}`, turnstileToken: 't' } });
+    for (let i = 0; i < 12; i++) expect(((await (await rate(i)).json()) as any).held).toBe(false);
+    const burst = (await (await rate(12)).json()) as any;
+    expect(burst).toMatchObject({ held: true, ratingCount: 12 });
+    const list = (await (await call('/api/admin/ratings', { headers: auth })).json()) as any;
+    expect(list.houses.find((h: any) => h.id === id)).toMatchObject({ held_count: 1 });
+    const accepted = await call('/api/admin/ratings', { headers: auth, json: { houseId: id, action: 'accept' } });
+    expect(((await accepted.json()) as any).changed).toBe(1);
+    expect((await getHouse(id)).house.ratingCount).toBe(13);
+  });
+
+  it('stops networks with rejected reports from hiding things', async () => {
+    const id = await createHouse();
+    const reporters = [newIp(), newIp(), newIp()];
+    for (let round = 0; round < 2; round++) {
+      const c = ((await (await comment(id, `Comentário ${round}`)).json()) as any).comment.id;
+      for (const ip of reporters) await report('comment', c, ip);
+      expect((await getHouse(id)).comments.map((x: any) => x.id)).not.toContain(c);
+      await call('/api/admin/moderate', { headers: auth, json: { type: 'comment', id: c, action: 'show' } });
+    }
+    const third = ((await (await comment(id, 'Comentário 3')).json()) as any).comment.id;
+    for (const ip of reporters) await report('comment', third, ip);
+    expect((await getHouse(id)).comments.map((x: any) => x.id)).toContain(third);
+    for (let i = 0; i < 3; i++) await report('comment', third, newIp());
+    expect((await getHouse(id)).comments.map((x: any) => x.id)).not.toContain(third);
+  });
+
+  it('puts owner removal requests first and ranks with a Bayesian score', async () => {
+    const id = await createHouse();
+    await report('house', id, newIp(), 'other');
+    const queue = (await (await call('/api/admin/queue?view=reported', { headers: auth })).json()) as any;
+    expect(queue.houses[0]).toMatchObject({ id, owner_request: 1 });
+
+    const rated = await createHouse();
+    await call(`/api/houses/${rated}/rating`, { json: { stars: 5, deviceId: 'device-score-000001', turnstileToken: 't' } });
+    const h = (await getHouse(rated)).house;
+    const list = (await (await call(`/api/houses?bbox=${h.lng - 0.001},${h.lat - 0.001},${h.lng + 0.001},${h.lat + 0.001}`)).json()) as any;
+    expect(list.houses[0]).toMatchObject({ rating: 5, score: 3.75 });
+  });
+
+  it('refuses a Turnstile token solved on another site', async () => {
+    turnstileHost = 'evil.example';
+    expect((await call('/api/houses', { form: houseForm() })).status).toBe(403);
+    turnstileHost = 'luzes.example';
+    expect((await call('/api/houses', { form: houseForm() })).status).toBe(201);
+    // Cloudflare's test secret (local development) reports a placeholder hostname.
+    turnstileHost = 'example.com';
+    const testSecret = { TURNSTILE_SECRET_KEY: '1x0000000000000000000000000000000AA' };
+    expect((await call('/api/houses', { form: houseForm(), envOverride: testSecret })).status).toBe(201);
+  });
+});

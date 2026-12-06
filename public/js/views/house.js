@@ -1,0 +1,318 @@
+import { navigationLinks, pickPhotos, reportDialog, RULES_TEXT, shareHouse } from '../actions.js';
+import { textFor } from '../season.js';
+import { api, photoUrl } from '../api.js';
+import { appendPhotos } from '../images.js';
+import { focusHouse, upsertHouse } from '../map.js';
+import { getTurnstileToken } from '../turnstile.js';
+import { confirmDialog, fill, formatDate, h, icon, starsRow, storageGet, storageSet, toast } from '../ui.js';
+
+function deviceId() {
+  let id = storageGet('deviceId', null);
+  if (typeof id !== 'string' || !/^[A-Za-z0-9-]{16,64}$/.test(id)) {
+    id = crypto.randomUUID();
+    storageSet('deviceId', id);
+  }
+  return id;
+}
+
+function summary(data) {
+  const { house } = data;
+  return {
+    id: house.id,
+    title: house.title,
+    lat: house.lat,
+    lng: house.lng,
+    rating: house.rating,
+    ratingCount: house.ratingCount,
+    commentCount: house.commentCount,
+    photoCount: house.photoCount,
+    cover: data.photos[0]?.id ?? null,
+  };
+}
+
+export async function renderHouse(panel, id, { close, reload, keepView = false, isCurrent = () => true }) {
+  // A reload after rating or commenting keeps the scroll position and the map where they are.
+  const scroll = panel.scrollTop;
+  if (!keepView) fill(panel, h('div', { class: 'sheet-loading' }, h('span', { class: 'spinner' }), 'A carregar…'));
+  let data;
+  try {
+    data = await api.house(id);
+  } catch (err) {
+    if (!isCurrent()) return;
+    fill(panel,
+      h('div', { class: 'sheet-head' }, h('h1', { text: 'Casa não encontrada' }), closeButton(close)),
+      h('p', { class: 'muted', text: err.message }),
+    );
+    return;
+  }
+  if (!isCurrent()) return;
+  const { house, photos, comments } = data;
+  // A house from another season, opened by link, stays off this season's map and list.
+  if (house.inSeason) upsertHouse(summary(data));
+
+  fill(panel,
+    h('div', { class: 'sheet-head' }, h('h1', { text: house.title }), closeButton(close)),
+    house.address ? h('p', { class: 'address' }, icon('pin'), h('span', { text: house.address })) : null,
+    h('div', { class: 'rating-line' }, starsRow(house.rating, house.ratingCount)),
+    gallery(photos, house, reload),
+    h(
+      'div',
+      { class: 'nav-buttons' },
+      navigationLinks(house).map((link) =>
+        h(
+          'a',
+          {
+            class: 'button nav-link',
+            href: link.href,
+            target: link.sameTab ? null : '_blank',
+            rel: 'noopener noreferrer',
+          },
+          icon('navigate'),
+          h('span', { text: link.label }),
+        ),
+      ),
+    ),
+    h(
+      'div',
+      { class: 'button-row wrap' },
+      h('button', { type: 'button', class: 'button secondary', onclick: () => shareHouse(house) }, icon('share'), 'Partilhar'),
+      house.inSeason ? h('button', { type: 'button', class: 'button secondary', onclick: () => addPhotosFlow(house, reload) }, icon('camera'), 'Adicionar fotos') : null,
+    ),
+    house.description ? h('p', { class: 'description', text: house.description }) : null,
+    house.inSeason ? ratingBlock(house, reload) : h('p', { class: 'notice', text: `Esta casa é de ${textFor(house.season).name}. Volta a receber fotos, avaliações e comentários quando for outra vez ${textFor(house.season).name}.` }),
+    commentsBlock(house, comments, reload),
+    h(
+      'p',
+      { class: 'sheet-foot' },
+      h('span', { class: 'muted', text: `Registada a ${formatDate(house.createdAt)}` }),
+      h('button', { type: 'button', class: 'link-button', onclick: () => reportDialog('house', house.id, house.season).then((ok) => ok && reload()) }, icon('flag'), 'Denunciar'),
+    ),
+  );
+  if (keepView) panel.scrollTop = scroll;
+  else focusHouse(house, panel);
+}
+
+function closeButton(close) {
+  return h('button', { type: 'button', class: 'icon-button close', 'aria-label': 'Fechar', onclick: close }, icon('close'));
+}
+
+function gallery(photos, house, reload) {
+  if (photos.length === 0) {
+    return h('div', { class: 'gallery-empty' }, icon('camera'), h('span', { text: house.inSeason ? 'Ainda não há fotos. Sê o primeiro a adicionar.' : 'Esta casa não tem fotos.' }));
+  }
+  return h(
+    'div',
+    { class: 'gallery', role: 'list' },
+    photos.map((photo, index) =>
+      h(
+        'button',
+        {
+          type: 'button',
+          class: 'gallery-item',
+          role: 'listitem',
+          'aria-label': `Abrir foto ${index + 1} de ${photos.length}`,
+          onclick: () => openViewer(photos, index, house, reload),
+        },
+        h('img', {
+          src: photoUrl(photo.id, true),
+          alt: `Foto ${index + 1} de ${house.title}`,
+          loading: index < 2 ? 'eager' : 'lazy',
+          decoding: 'async',
+          width: 240,
+          height: Math.round((240 * photo.height) / photo.width),
+        }),
+      ),
+    ),
+  );
+}
+
+function openViewer(photos, start, house, reload) {
+  const viewer = document.getElementById('viewer');
+  const track = h(
+    'div',
+    { class: 'viewer-track' },
+    photos.map((photo, index) =>
+      h(
+        'figure',
+        { class: 'viewer-slide', 'data-index': index },
+        h('img', { src: photoUrl(photo.id), alt: `Foto ${index + 1} de ${house.title}`, loading: 'lazy', decoding: 'async' }),
+        h(
+          'figcaption',
+          {},
+          h('span', { text: `${index + 1} / ${photos.length}` }),
+          h('button', {
+            type: 'button',
+            class: 'link-button light',
+            onclick: () => reportDialog('photo', photo.id, house.season).then((ok) => ok && (dismissViewer(), reload())),
+          }, icon('flag'), 'Denunciar foto'),
+        ),
+      ),
+    ),
+  );
+  fill(viewer,
+    h('button', { type: 'button', class: 'icon-button viewer-close', 'aria-label': 'Fechar fotos', onclick: dismissViewer }, icon('close')),
+    track,
+  );
+  viewer.hidden = false;
+  document.addEventListener('keydown', onViewerKey);
+  // Its own history entry: the phone's back button closes the viewer instead of the page.
+  history.pushState({ fromApp: true, viewer: true }, '', location.pathname);
+  requestAnimationFrame(() => {
+    track.scrollLeft = start * track.clientWidth;
+  });
+}
+
+function onViewerKey(event) {
+  if (event.key === 'Escape') dismissViewer();
+}
+
+/** Closes the viewer through history, so its entry is consumed. */
+function dismissViewer() {
+  if (history.state?.viewer) history.back();
+  else closeViewer();
+}
+
+/** Hides the viewer. Returns true if it was open. */
+export function closeViewer() {
+  const viewer = document.getElementById('viewer');
+  if (viewer.hidden) return false;
+  viewer.hidden = true;
+  fill(viewer, );
+  document.removeEventListener('keydown', onViewerKey);
+  return true;
+}
+
+function ratingBlock(house, reload) {
+  const mine = storageGet('myRatings', {})[house.id] ?? 0;
+  const buttons = [];
+  const setActive = (value) => buttons.forEach((b, i) => b.classList.toggle('on', i < value));
+  const block = h(
+    'section',
+    { class: 'block' },
+    h('h2', { text: mine ? 'A tua avaliação' : 'Avalia esta casa' }),
+    h(
+      'div',
+      { class: 'rate-buttons', role: 'group', 'aria-label': 'Avaliação de 1 a 5 estrelas' },
+      [1, 2, 3, 4, 5].map((stars) => {
+        const button = h(
+          'button',
+          {
+            type: 'button',
+            class: 'rate-button',
+            'aria-label': `${stars} ${stars === 1 ? 'estrela' : 'estrelas'}`,
+            onclick: async () => {
+              buttons.forEach((b) => (b.disabled = true));
+              setActive(stars);
+              try {
+                const turnstileToken = await getTurnstileToken('rate');
+                const result = await api.rate(house.id, { stars, deviceId: deviceId(), turnstileToken });
+                const ratings = storageGet('myRatings', {});
+                ratings[house.id] = stars;
+                storageSet('myRatings', ratings);
+                toast(result.held ? 'Obrigado! A tua avaliação conta depois de revista pela moderação.' : 'Obrigado pela avaliação!');
+                reload();
+              } catch (err) {
+                setActive(mine);
+                buttons.forEach((b) => (b.disabled = false));
+                toast(err.message, 'error');
+              }
+            },
+          },
+          icon('star'),
+        );
+        buttons.push(button);
+        return button;
+      }),
+    ),
+  );
+  setActive(mine);
+  return block;
+}
+
+function commentsBlock(house, comments, reload) {
+  const savedName = storageGet('commentName', '');
+  const author = h('input', { type: 'text', name: 'author', maxlength: 40, autocomplete: 'nickname', placeholder: 'O teu nome (opcional)', value: savedName });
+  const body = h('textarea', { id: 'comment-body', name: 'body', required: true, minlength: 2, maxlength: 500, rows: 3, placeholder: 'Escreve um comentário…' });
+  const honeypot = h('input', { type: 'text', name: 'website', tabindex: '-1', autocomplete: 'off', class: 'hp', 'aria-hidden': 'true' });
+  const submit = h('button', { type: 'submit', class: 'button primary', text: 'Publicar comentário' });
+  const form = h(
+    'form',
+    { class: 'comment-form' },
+    h('label', { class: 'sr-only', for: 'comment-author', text: 'Nome' }),
+    author,
+    h('label', { class: 'sr-only', for: 'comment-body', text: 'Comentário' }),
+    body,
+    honeypot,
+    h('p', { class: 'hint', text: 'Sê simpático. Links, emails e números de telefone não são publicados.' }),
+    submit,
+  );
+  author.id = 'comment-author';
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    submit.disabled = true;
+    submit.textContent = 'A publicar…';
+    try {
+      const turnstileToken = await getTurnstileToken('comment');
+      const result = await api.comment(house.id, { author: author.value, body: body.value, website: honeypot.value, turnstileToken });
+      storageSet('commentName', author.value.trim());
+      toast(result.pending ? 'Obrigado! Fica visível depois de revisto pela moderação.' : 'Comentário publicado.');
+      reload();
+    } catch (err) {
+      toast(err.message, 'error');
+      submit.disabled = false;
+      submit.textContent = 'Publicar comentário';
+    }
+  });
+
+  return h(
+    'section',
+    { class: 'block' },
+    h('h2', { text: comments.length ? `Comentários (${comments.length})` : 'Comentários' }),
+    house.inSeason ? form : null,
+    comments.length === 0
+      ? h('p', { class: 'muted', text: 'Ainda não há comentários.' })
+      : h(
+          'ul',
+          { class: 'comments' },
+          comments.map((c) =>
+            h(
+              'li',
+              { class: 'comment' },
+              h('div', { class: 'comment-head' }, h('strong', { text: c.author }), h('span', { class: 'muted', text: formatDate(c.createdAt) })),
+              h('p', { class: 'comment-body', text: c.body }),
+              h('button', {
+                type: 'button',
+                class: 'link-button small',
+                onclick: () => reportDialog('comment', c.id, house.season).then((ok) => ok && reload()),
+              }, icon('flag'), 'Denunciar'),
+            ),
+          ),
+        ),
+  );
+}
+
+async function addPhotosFlow(house, reload) {
+  const photos = await pickPhotos(5);
+  if (photos.length === 0) return;
+  const ok = await confirmDialog({
+    title: photos.length === 1 ? 'Publicar 1 foto?' : `Publicar ${photos.length} fotos?`,
+    message: RULES_TEXT,
+    confirmLabel: 'Aceito e publico',
+  });
+  if (!ok) return;
+  toast('A enviar fotos…');
+  try {
+    const turnstileToken = await getTurnstileToken('add_photos');
+    const form = new FormData();
+    form.append('consent', 'yes');
+    form.append('turnstileToken', turnstileToken);
+    appendPhotos(form, photos);
+    const result = await api.addPhotos(house.id, form);
+    toast(result.pending ? 'Obrigado! Fica visível depois de revisto pela moderação.' : 'Fotos publicadas. Obrigado!');
+    reload();
+  } catch (err) {
+    toast(err.message, 'error');
+  } finally {
+    photos.forEach((p) => URL.revokeObjectURL(p.preview));
+  }
+}

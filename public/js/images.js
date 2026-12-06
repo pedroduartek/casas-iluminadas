@@ -1,0 +1,62 @@
+// Photos are resized and re-encoded on the phone before upload: smaller files, and the
+// re-encode drops EXIF metadata such as the GPS position where the photo was taken.
+
+const MAX_INPUT_BYTES = 40 * 1024 * 1024;
+const FULL_MAX_BYTES = 2.8 * 1024 * 1024;
+
+function loadImage(file) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => resolve({ img, url });
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error('Não foi possível abrir esta foto. Experimenta outra.'));
+    };
+    img.src = url;
+  });
+}
+
+function encode(img, maxSide, quality) {
+  const scale = Math.min(1, maxSide / Math.max(img.naturalWidth, img.naturalHeight));
+  const width = Math.max(1, Math.round(img.naturalWidth * scale));
+  const height = Math.max(1, Math.round(img.naturalHeight * scale));
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#000';
+  ctx.fillRect(0, 0, width, height);
+  ctx.drawImage(img, 0, 0, width, height);
+  return new Promise((resolve, reject) => {
+    canvas.toBlob(
+      (blob) => (blob ? resolve(blob) : reject(new Error('Não foi possível preparar esta foto.'))),
+      'image/jpeg',
+      quality,
+    );
+  });
+}
+
+export async function preparePhoto(file) {
+  if (!file.type.startsWith('image/') && !/\.(jpe?g|png|webp|heic|heif|gif|avif)$/i.test(file.name)) {
+    throw new Error('Escolhe um ficheiro de imagem.');
+  }
+  if (file.size > MAX_INPUT_BYTES) throw new Error('Esta foto é demasiado grande.');
+  const { img, url } = await loadImage(file);
+  try {
+    let full = await encode(img, 1600, 0.82);
+    if (full.size > FULL_MAX_BYTES) full = await encode(img, 1280, 0.72);
+    if (full.size > FULL_MAX_BYTES) throw new Error('Esta foto é demasiado grande.');
+    const thumb = await encode(img, 480, 0.72);
+    return { full, thumb, preview: URL.createObjectURL(thumb) };
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+export function appendPhotos(form, photos) {
+  photos.forEach((photo, i) => {
+    form.append(`photo${i}`, photo.full, `photo${i}.jpg`);
+    form.append(`thumb${i}`, photo.thumb, `thumb${i}.jpg`);
+  });
+}

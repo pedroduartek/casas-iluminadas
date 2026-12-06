@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="pt-PT">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Casas Iluminadas: o mapa das casas decoradas</title>
+    <meta name="description" content="Descobre as casas decoradas para o Natal e o Halloween perto de ti. Vê fotos, avalia, comenta e vai lá com o Google Maps ou o Waze. Sem registo." />
+    <meta name="theme-color" content="#0b1020" />
+    <meta name="color-scheme" content="dark" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="Casas Iluminadas" />
+    <meta property="og:description" content="O mapa colaborativo das casas decoradas para o Natal e o Halloween. Sem registo." />
+    <meta property="og:image" content="/icons/og.png" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <script src="/js/theme-boot.js"></script>
+    <link rel="icon" href="/icons/icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="stylesheet" href="/vendor/leaflet/leaflet.css" />
+    <link rel="stylesheet" href="/vendor/markercluster/MarkerCluster.css" />
+    <link rel="stylesheet" href="/css/app.css" />
+    <script src="/vendor/leaflet/leaflet.js" defer></script>
+    <script src="/vendor/markercluster/leaflet.markercluster.js" defer></script>
+    <script type="module" src="/js/main.js"></script>
+  </head>
+  <body>
+    <a class="skip-link" href="#panel">Saltar para o conteúdo</a>
+
+    <header class="topbar">
+      <a class="brand" href="/" data-link>
+        <img src="/icons/icon.svg" alt="" width="28" height="28" />
+        <span class="brand-name">Casas Iluminadas</span>
+        <span class="brand-season" id="brand-season"></span>
+      </a>
+      <button type="button" class="icon-button" id="locate-button" aria-label="Mostrar a minha localização">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Zm8.94 3A9 9 0 0 0 13 3.06V1h-2v2.06A9 9 0 0 0 3.06 11H1v2h2.06A9 9 0 0 0 11 20.94V23h2v-2.06A9 9 0 0 0 20.94 13H23v-2h-2.06ZM12 19a7 7 0 1 1 0-14 7 7 0 0 1 0 14Z"/></svg>
+      </button>
+    </header>
+
+    <main>
+      <div id="map" role="application" aria-label="Mapa das casas decoradas"></div>
+
+      <div id="picker" class="picker" hidden>
+        <div class="picker-pin" aria-hidden="true">
+          <svg viewBox="0 0 24 24"><path d="M12 2a7 7 0 0 0-7 7c0 5.25 7 13 7 13s7-7.75 7-13a7 7 0 0 0-7-7Zm0 9.5a2.5 2.5 0 1 1 0-5 2.5 2.5 0 0 1 0 5Z"/></svg>
+        </div>
+        <div class="picker-bar">
+          <p id="picker-hint">Move o mapa até o marcador ficar em cima da casa.</p>
+          <button type="button" class="link-button" id="picker-locate">Usar a minha localização</button>
+          <div class="button-row">
+            <button type="button" class="button secondary" id="picker-cancel">Cancelar</button>
+            <button type="button" class="button primary" id="picker-confirm">Confirmar local</button>
+          </div>
+        </div>
+      </div>
+
+      <section id="panel" class="panel" hidden tabindex="-1" aria-live="polite"></section>
+    </main>
+
+    <nav class="bottom-nav" aria-label="Navegação principal">
+      <a href="/" data-link data-nav="map">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5.1-6-2.1-6 2.3v15.6l6-2.3 6 2.1 6-2.3V2.8l-6 2.3ZM10 5.3l4 1.4v12l-4-1.4v-12ZM5 6.7l3-1.1v12l-3 1.1v-12Zm14 10.6-3 1.1v-12l3-1.1v12Z"/></svg>
+        <span>Mapa</span>
+      </a>
+      <a href="/lista" data-link data-nav="list">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h2v2H3V5Zm4 0h14v2H7V5Zm-4 6h2v2H3v-2Zm4 0h14v2H7v-2Zm-4 6h2v2H3v-2Zm4 0h14v2H7v-2Z"/></svg>
+        <span>Lista</span>
+      </a>
+      <a href="/nova" data-link data-nav="add" class="nav-add">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6V5Z"/></svg>
+        <span>Adicionar</span>
+      </a>
+      <a href="/sobre" data-link data-nav="about">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 7h2v2h-2V7Zm0 4h2v6h-2v-6Zm1-9a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm0 18a8 8 0 1 1 0-16 8 8 0 0 1 0 16Z"/></svg>
+        <span>Sobre</span>
+      </a>
+    </nav>
+
+    <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+    <div id="turnstile-host" class="turnstile-host idle"></div>
+    <dialog id="dialog" class="dialog"></dialog>
+    <div id="viewer" class="viewer" hidden></div>
+
+    <noscript><p class="noscript">Este site precisa de JavaScript para mostrar o mapa.</p></noscript>
+  </body>
+</html>

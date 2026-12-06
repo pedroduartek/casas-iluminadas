@@ -1,0 +1,178 @@
+import type { Env } from '../env';
+import { HttpError, json, readJson } from '../http';
+import { EXTRA_REPORTS_FOR_HOUSE, MAX_REPORTER_STRIKES, STRIKE_EXPIRY_SECONDS, mustHoldNewContent, needsReview, RATING_BURST_PER_HOUR } from '../abuse';
+import { LIMITS, rateLimit } from '../ratelimit';
+import { assertNotBlocked, getSettings } from '../settings';
+import { refreshHouseStats } from '../stats';
+import { requireActiveHouse } from './houses';
+import { verifyTurnstile } from '../turnstile';
+import { clientIp, clientNetwork, ID_PATTERN, newId, nowSeconds, privateHash, sha256Hex, wideNetworkOf } from '../util';
+import { assertHoneypotEmpty, assertNoContactSpam, cleanText, invalid, parseId } from '../validation';
+
+/** Different devices on one network (a family, an office, a mobile carrier's shared IP) may each rate a house, up to this many. */
+export const MAX_RATINGS_PER_NETWORK = 3;
+/** Short comments ("Lindo!") are common: only longer repeats from one network count as spam. */
+const DEDUPE_MIN_LENGTH = 20;
+const DEVICE_ID = /^[A-Za-z0-9-]{16,64}$/;
+const REPORT_REASONS = new Set(['inappropriate', 'people', 'not_seasonal', 'spam', 'wrong_location', 'other']);
+
+export const TARGET_TABLE = { house: 'houses', photo: 'photos', comment: 'comments' } as const;
+export type TargetType = keyof typeof TARGET_TABLE;
+
+export function parseTargetType(value: unknown): TargetType {
+  if (typeof value !== 'string' || !Object.hasOwn(TARGET_TABLE, value)) throw invalid('type', 'Pedido inválido.');
+  return value as TargetType;
+}
+
+export async function addComment(req: Request, env: Env, rawId: string): Promise<Response> {
+  const houseId = parseId(rawId);
+  const body = await readJson(req);
+  assertHoneypotEmpty(body.website);
+  const author = cleanText(body.author, { field: 'author', label: 'Nome', min: 0, max: 40 }) || 'Anónimo';
+  assertNoContactSpam(author, 'author');
+  const text = cleanText(body.body, { field: 'body', label: 'Comentário', min: 2, max: 500, multiline: true });
+  assertNoContactSpam(text, 'body');
+  await requireActiveHouse(env, houseId);
+
+  const ipHash = await privateHash(env, 'ip', clientNetwork(req));
+  const bodyHash = await sha256Hex(text.toLowerCase().replace(/\s+/g, ' '));
+  const now = nowSeconds();
+  if ([...text].length >= DEDUPE_MIN_LENGTH) {
+    const repeated = await env.DB.prepare(
+      `SELECT 1 AS dup FROM comments WHERE creator_hash = ?1 AND body_hash = ?2 AND created_at > ?3 LIMIT 1`,
+    )
+      .bind(ipHash, bodyHash, now - 86400)
+      .first();
+    if (repeated) throw new HttpError(409, 'duplicate', 'Este comentário já foi publicado.');
+  }
+
+  await verifyTurnstile(env, body.turnstileToken, req, 'comment');
+  await assertNotBlocked(env, ipHash);
+  await rateLimit(env, 'comment', ipHash, LIMITS.comment);
+
+  // Insults, approval mode or a surge: the comment waits for a moderator instead of being refused.
+  const hold = needsReview(author, text) || (await mustHoldNewContent(env));
+  const id = newId();
+  await env.DB.batch([
+    env.DB.prepare(
+      `INSERT INTO comments (id, house_id, author, body, body_hash, creator_hash, created_at, status, pending)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)`,
+    ).bind(id, houseId, author, text, bodyHash, ipHash, now, hold ? 'hidden' : 'visible', hold ? 1 : 0),
+    refreshHouseStats(env, houseId),
+  ]);
+  return json({ comment: { id, author, body: text, createdAt: now }, pending: hold }, 201);
+}
+
+export async function rateHouse(req: Request, env: Env, rawId: string): Promise<Response> {
+  const houseId = parseId(rawId);
+  const body = await readJson(req);
+  const stars = body.stars;
+  if (typeof stars !== 'number' || !Number.isInteger(stars) || stars < 1 || stars > 5) {
+    throw invalid('stars', 'Escolhe entre 1 e 5 estrelas.');
+  }
+  if (typeof body.deviceId !== 'string' || !DEVICE_ID.test(body.deviceId)) {
+    throw invalid('deviceId', 'Pedido inválido.');
+  }
+  await requireActiveHouse(env, houseId);
+
+  await verifyTurnstile(env, body.turnstileToken, req, 'rate');
+  const network = clientNetwork(req);
+  const ipHash = await privateHash(env, 'ip', network);
+  await assertNotBlocked(env, ipHash);
+  const own = await env.DB.prepare(`SELECT 1 AS own FROM houses WHERE id = ?1 AND creator_hash = ?2`).bind(houseId, ipHash).first();
+  if (own) throw new HttpError(403, 'own_house', 'Não podes avaliar uma casa registada a partir da tua rede.');
+  await rateLimit(env, 'rating', ipHash, LIMITS.rating);
+
+  // One rating per device per house (rating again replaces it), and at most a few
+  // devices per network per house, so new device ids alone cannot stuff the score.
+  const voterHash = await privateHash(env, 'device', body.deviceId);
+  const networkHash = await privateHash(env, 'rate-network', wideNetworkOf(clientIp(req)));
+  const existing = await env.DB.prepare(
+    `SELECT
+       (SELECT 1 FROM ratings WHERE house_id = ?1 AND voter_hash = ?2) AS mine,
+       (SELECT COUNT(*) FROM ratings WHERE house_id = ?1 AND network_hash = ?3) AS from_network,
+       (SELECT COUNT(DISTINCT network_hash) FROM ratings WHERE house_id = ?1 AND created_at > ?4) AS last_hour`,
+  )
+    .bind(houseId, voterHash, networkHash, nowSeconds() - 3600)
+    .first<{ mine: number | null; from_network: number; last_hour: number }>();
+  if (!existing?.mine && (existing?.from_network ?? 0) >= MAX_RATINGS_PER_NETWORK) {
+    throw new HttpError(409, 'network_limit', 'Já foram dadas várias avaliações a esta casa a partir da tua rede.');
+  }
+
+  // A sudden wave of ratings on one house is kept aside until a moderator accepts it.
+  const held = (existing?.last_hour ?? 0) >= RATING_BURST_PER_HOUR;
+  const now = nowSeconds();
+  await env.DB.batch([
+    env.DB.prepare(
+      `INSERT INTO ratings (house_id, voter_hash, network_hash, stars, created_at, updated_at, held)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6)
+       ON CONFLICT (house_id, voter_hash) DO UPDATE SET stars = excluded.stars, updated_at = excluded.updated_at,
+         held = MAX(ratings.held, excluded.held)`,
+    ).bind(houseId, voterHash, networkHash, stars, now, held ? 1 : 0),
+    refreshHouseStats(env, houseId),
+  ]);
+  const row = await env.DB.prepare(`SELECT rating_sum, rating_count FROM houses WHERE id = ?1`)
+    .bind(houseId)
+    .first<{ rating_sum: number; rating_count: number }>();
+  const count = row?.rating_count ?? 0;
+  return json({
+    rating: count > 0 ? Math.round(((row?.rating_sum ?? 0) / count) * 10) / 10 : null,
+    ratingCount: count,
+    stars,
+    held,
+  });
+}
+
+export async function report(req: Request, env: Env): Promise<Response> {
+  const body = await readJson(req);
+  const targetType = parseTargetType(body.type);
+  if (typeof body.id !== 'string' || !ID_PATTERN.test(body.id)) throw invalid('id', 'Pedido inválido.');
+  const targetId = body.id;
+  if (typeof body.reason !== 'string' || !REPORT_REASONS.has(body.reason)) {
+    throw invalid('reason', 'Escolhe o motivo da denúncia.');
+  }
+  const table = TARGET_TABLE[targetType];
+  const houseIdSql = targetType === 'house' ? 'id' : 'house_id';
+  const target = await env.DB.prepare(`SELECT ${houseIdSql} AS house_id FROM ${table} WHERE id = ?1 AND status = 'visible'`)
+    .bind(targetId)
+    .first<{ house_id: string }>();
+  if (!target) throw new HttpError(404, 'not_found', 'Não encontrado.');
+
+  await verifyTurnstile(env, body.turnstileToken, req, 'report');
+  const network = clientNetwork(req);
+  const ipHash = await privateHash(env, 'ip', network);
+  // A blocked network cannot use reports to hide other people's content either.
+  await assertNotBlocked(env, ipHash);
+  await rateLimit(env, 'report', ipHash, LIMITS.report);
+  const { reportThreshold } = await getSettings(env);
+
+  // One report per network per item: auto-hiding needs reports from different networks,
+  // and never applies to items a moderator has already approved.
+  const reporterHash = await privateHash(env, 'report', wideNetworkOf(clientIp(req)));
+  const [inserted] = await env.DB.batch([
+    env.DB.prepare(
+      `INSERT OR IGNORE INTO reports (target_type, target_id, reporter_hash, reason, created_at)
+       VALUES (?1, ?2, ?3, ?4, ?5)`,
+    ).bind(targetType, targetId, reporterHash, body.reason, nowSeconds()),
+    env.DB.prepare(
+      `UPDATE ${table} SET report_count = (SELECT COUNT(*) FROM reports WHERE target_type = ?1 AND target_id = ?2)
+        WHERE id = ?2`,
+    ).bind(targetType, targetId),
+    // Only reports from networks without a record of rejected reports can hide an item on their own.
+    env.DB.prepare(
+      `UPDATE ${table} SET status = 'hidden'
+        WHERE id = ?1 AND status = 'visible' AND approved = 0
+          AND (SELECT COUNT(*) FROM reports r LEFT JOIN reporter_strikes s ON s.reporter_hash = r.reporter_hash
+                WHERE r.target_type = ?3 AND r.target_id = ?1 AND r.reviewed = 0
+                  AND (s.strikes IS NULL OR s.strikes < ?4 OR s.updated_at < ?5)) >= ?2`,
+    ).bind(
+      targetId,
+      reportThreshold + (targetType === 'house' ? EXTRA_REPORTS_FOR_HOUSE : 0),
+      targetType,
+      MAX_REPORTER_STRIKES,
+      nowSeconds() - STRIKE_EXPIRY_SECONDS,
+    ),
+    refreshHouseStats(env, target.house_id),
+  ]);
+  return json({ ok: true, counted: (inserted?.meta.changes ?? 0) > 0 });
+}

@@ -1,0 +1,52 @@
+export class ApiError extends Error {
+  constructor(status, code, message, details = {}) {
+    super(message);
+    this.status = status;
+    this.code = code;
+    this.details = details;
+  }
+}
+
+async function request(path, options = {}) {
+  let res;
+  try {
+    res = await fetch(path, { credentials: 'same-origin', ...options });
+  } catch (err) {
+    if (err?.name === 'AbortError') throw err;
+    throw new ApiError(0, 'network', 'Sem ligação. Verifica a internet e tenta outra vez.');
+  }
+  let body = null;
+  try {
+    body = await res.json();
+  } catch {
+    // Non-JSON answer (for example a proxy error page).
+  }
+  if (!res.ok) {
+    const error = body?.error ?? {};
+    throw new ApiError(res.status, error.code ?? 'error', error.message ?? 'Ocorreu um erro. Tenta outra vez.', error);
+  }
+  return body;
+}
+
+function postJson(path, data) {
+  return request(path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+}
+
+export const api = {
+  config: () => request('/api/config'),
+  houses: (bbox, signal) => request(`/api/houses?bbox=${bbox.map((n) => n.toFixed(5)).join(',')}`, { signal }),
+  house: (id) => request(`/api/houses/${encodeURIComponent(id)}`),
+  createHouse: (form) => request('/api/houses', { method: 'POST', body: form }),
+  addPhotos: (id, form) => request(`/api/houses/${encodeURIComponent(id)}/photos`, { method: 'POST', body: form }),
+  comment: (id, data) => postJson(`/api/houses/${encodeURIComponent(id)}/comments`, data),
+  rate: (id, data) => postJson(`/api/houses/${encodeURIComponent(id)}/rating`, data),
+  report: (data) => postJson('/api/reports', data),
+};
+
+export function photoUrl(id, thumb = false) {
+  return `/photos/${encodeURIComponent(id)}${thumb ? '-t' : ''}.jpg`;
+}

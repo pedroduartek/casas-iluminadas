@@ -1,0 +1,379 @@
+import type { Env } from '../env';
+import { HttpError, json, readMultipart } from '../http';
+import { sanitizeJpeg, type CleanJpeg } from '../images';
+import { LIMITS, rateLimit } from '../ratelimit';
+import { assertNotBlocked, getSettings, type Season } from '../settings';
+import { photoKey, refreshHouseStats } from '../stats';
+import { mustHoldNewContent, needsReview } from '../abuse';
+import { verifyTurnstile } from '../turnstile';
+import { clientIp, clientNetwork, newId, nowSeconds, privateHash } from '../util';
+import {
+  assertHoneypotEmpty,
+  assertNoContactSpam,
+  cleanText,
+  invalid,
+  parseCoordinate,
+  parseId,
+} from '../validation';
+
+export const MAX_PHOTOS_PER_REQUEST = 5;
+export const MAX_PHOTOS_PER_HOUSE = 40;
+const MAX_PHOTO_BYTES = 3 * 1024 * 1024;
+const MAX_THUMB_BYTES = 400 * 1024;
+const MAX_PHOTO_SIDE = 2560;
+const MAX_THUMB_SIDE = 800;
+const MAX_LIST = 2000;
+const DUPLICATE_RADIUS_M = 30;
+
+/** A visible house of the same season within a few meters, other than `excludeId`. */
+export async function findNearbyHouse(
+  env: Env,
+  lat: number,
+  lng: number,
+  season: Season,
+  excludeId = '',
+): Promise<{ id: string; title: string } | null> {
+  const dLat = DUPLICATE_RADIUS_M / 111_320;
+  const dLng = DUPLICATE_RADIUS_M / (111_320 * Math.max(Math.cos((lat * Math.PI) / 180), 0.01));
+  return env.DB.prepare(
+    `SELECT id, title FROM houses
+      WHERE status = 'visible' AND season = ?5 AND id != ?6 AND lat BETWEEN ?1 AND ?2 AND lng BETWEEN ?3 AND ?4 LIMIT 1`,
+  )
+    .bind(lat - dLat, lat + dLat, lng - dLng, lng + dLng, season, excludeId)
+    .first<{ id: string; title: string }>();
+}
+
+interface HouseRow {
+  id: string;
+  title: string;
+  description: string;
+  address: string;
+  lat: number;
+  lng: number;
+  rating_sum: number;
+  rating_count: number;
+  comment_count: number;
+  photo_count: number;
+  cover_photo_id: string | null;
+  created_at: number;
+  season: Season;
+}
+
+// Ranking uses a Bayesian average: a few ratings say little, so they are pulled towards a neutral score.
+// A house needs many real ratings to reach the top, which makes stuffing it with fake ones expensive.
+const PRIOR_RATING = 3.5;
+const PRIOR_WEIGHT = 5;
+
+function rankingScore(row: { rating_sum: number; rating_count: number }): number {
+  return Math.round(((row.rating_sum + PRIOR_RATING * PRIOR_WEIGHT) / (row.rating_count + PRIOR_WEIGHT)) * 1000) / 1000;
+}
+
+function averageRating(row: { rating_sum: number; rating_count: number }): number | null {
+  return row.rating_count > 0 ? Math.round((row.rating_sum / row.rating_count) * 10) / 10 : null;
+}
+
+/** A house that can take photos, comments and ratings: visible and in the active season. */
+export async function requireActiveHouse(env: Env, houseId: string): Promise<void> {
+  const [house, settings] = await Promise.all([
+    env.DB.prepare(`SELECT season FROM houses WHERE id = ?1 AND status = 'visible'`).bind(houseId).first<{ season: string }>(),
+    getSettings(env),
+  ]);
+  if (!house) throw new HttpError(404, 'not_found', 'Esta casa não existe ou foi removida.');
+  if (house.season !== settings.season) {
+    throw new HttpError(409, 'out_of_season', 'Esta casa é de outra época e não aceita alterações agora.');
+  }
+}
+
+export async function listHouses(req: Request, env: Env): Promise<Response> {
+  const bboxParam = new URL(req.url).searchParams.get('bbox');
+  let [minLng, minLat, maxLng, maxLat] = [-180, -90, 180, 90];
+  if (bboxParam !== null) {
+    const parts = bboxParam.split(',');
+    if (parts.length !== 4) throw invalid('bbox', 'Área inválida.');
+    minLng = parseCoordinate(parts[0], 'lng');
+    minLat = parseCoordinate(parts[1], 'lat');
+    maxLng = parseCoordinate(parts[2], 'lng');
+    maxLat = parseCoordinate(parts[3], 'lat');
+    if (minLng > maxLng || minLat > maxLat) throw invalid('bbox', 'Área inválida.');
+  }
+  // Only the active season's houses are on the map; the others wait for their season.
+  const { season } = await getSettings(env);
+  const { results } = await env.DB.prepare(
+    `SELECT id, title, lat, lng, rating_sum, rating_count, comment_count, photo_count, cover_photo_id
+       FROM houses
+      WHERE status = 'visible' AND season = ?6 AND lat BETWEEN ?1 AND ?2 AND lng BETWEEN ?3 AND ?4
+      ORDER BY rating_count DESC, created_at DESC
+      LIMIT ?5`,
+  )
+    .bind(minLat, maxLat, minLng, maxLng, MAX_LIST + 1, season)
+    .all<HouseRow>();
+  const truncated = results.length > MAX_LIST;
+  return json(
+    {
+      houses: results.slice(0, MAX_LIST).map((r) => ({
+        id: r.id,
+        title: r.title,
+        lat: r.lat,
+        lng: r.lng,
+        rating: averageRating(r),
+        score: rankingScore(r),
+        ratingCount: r.rating_count,
+        commentCount: r.comment_count,
+        photoCount: r.photo_count,
+        cover: r.cover_photo_id,
+      })),
+      truncated,
+    },
+    200,
+    { 'Cache-Control': 'public, max-age=15' },
+  );
+}
+
+export async function getHouse(env: Env, rawId: string): Promise<Response> {
+  const id = parseId(rawId);
+  const house = await env.DB.prepare(
+    `SELECT id, title, description, address, lat, lng, rating_sum, rating_count, comment_count, photo_count,
+            cover_photo_id, created_at, season
+       FROM houses WHERE id = ?1 AND status = 'visible'`,
+  )
+    .bind(id)
+    .first<HouseRow>();
+  if (!house) throw new HttpError(404, 'not_found', 'Esta casa não existe ou foi removida.');
+  const { season } = await getSettings(env);
+
+  const [photos, comments] = await env.DB.batch([
+    env.DB.prepare(
+      `SELECT id, width, height FROM photos WHERE house_id = ?1 AND status = 'visible'
+        ORDER BY created_at ASC, id ASC LIMIT ?2`,
+    ).bind(id, MAX_PHOTOS_PER_HOUSE),
+    env.DB.prepare(
+      `SELECT id, author, body, created_at FROM comments WHERE house_id = ?1 AND status = 'visible'
+        ORDER BY created_at DESC, id DESC LIMIT 100`,
+    ).bind(id),
+  ]);
+
+  return json({
+    house: {
+      id: house.id,
+      title: house.title,
+      description: house.description,
+      address: house.address,
+      lat: house.lat,
+      lng: house.lng,
+      rating: averageRating(house),
+      ratingCount: house.rating_count,
+      commentCount: house.comment_count,
+      photoCount: house.photo_count,
+      createdAt: house.created_at,
+      season: house.season,
+      // Out-of-season houses can still be opened from an old link, but not changed.
+      inSeason: house.season === season,
+    },
+    photos: (photos?.results ?? []) as { id: string; width: number; height: number }[],
+    comments: ((comments?.results ?? []) as { id: string; author: string; body: string; created_at: number }[]).map(
+      (c) => ({ id: c.id, author: c.author, body: c.body, createdAt: c.created_at }),
+    ),
+  });
+}
+
+interface PreparedPhoto {
+  full: CleanJpeg;
+  thumb: CleanJpeg;
+}
+
+async function readPhotos(form: FormData): Promise<PreparedPhoto[]> {
+  for (const key of form.keys()) {
+    const match = /^(photo|thumb)(\d+)$/.exec(key);
+    if (match && Number(match[2]) >= MAX_PHOTOS_PER_REQUEST) {
+      throw invalid('photos', `Máximo de ${MAX_PHOTOS_PER_REQUEST} fotos de cada vez.`);
+    }
+  }
+  const photos: PreparedPhoto[] = [];
+  for (let i = 0; i < MAX_PHOTOS_PER_REQUEST; i++) {
+    const full = form.get(`photo${i}`);
+    const thumb = form.get(`thumb${i}`);
+    if (full === null && thumb === null) break;
+    if (!(full instanceof File) || !(thumb instanceof File)) throw invalid('photos', 'Foto inválida.');
+    if (full.size === 0 || full.size > MAX_PHOTO_BYTES || thumb.size === 0 || thumb.size > MAX_THUMB_BYTES) {
+      throw invalid('photos', 'A foto é demasiado grande.');
+    }
+    photos.push({
+      full: sanitizeJpeg(new Uint8Array(await full.arrayBuffer()), MAX_PHOTO_SIDE),
+      thumb: sanitizeJpeg(new Uint8Array(await thumb.arrayBuffer()), MAX_THUMB_SIDE),
+    });
+  }
+  return photos;
+}
+
+function assertConsent(form: FormData): void {
+  if (form.get('consent') !== 'yes') {
+    throw invalid('consent', 'Tens de aceitar as regras para publicar.');
+  }
+}
+
+async function storePhotos(
+  env: Env,
+  houseId: string,
+  photos: PreparedPhoto[],
+  creatorHash: string,
+  hold = false,
+): Promise<{ statements: D1PreparedStatement[]; keys: string[] }> {
+  const now = nowSeconds();
+  const statements: D1PreparedStatement[] = [];
+  const keys: string[] = [];
+  for (const photo of photos) {
+    const photoId = newId();
+    const fullKey = photoKey(houseId, photoId, false);
+    const thumbKey = photoKey(houseId, photoId, true);
+    const httpMetadata = { contentType: 'image/jpeg' };
+    await env.PHOTOS.put(fullKey, photo.full.data, { httpMetadata });
+    keys.push(fullKey);
+    await env.PHOTOS.put(thumbKey, photo.thumb.data, { httpMetadata });
+    keys.push(thumbKey);
+    statements.push(
+      env.DB.prepare(
+        `INSERT INTO photos (id, house_id, width, height, bytes, thumb_bytes, creator_hash, created_at, status, pending)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)`,
+      ).bind(
+        photoId,
+        houseId,
+        photo.full.width,
+        photo.full.height,
+        photo.full.data.length,
+        photo.thumb.data.length,
+        creatorHash,
+        now,
+        hold ? 'hidden' : 'visible',
+        hold ? 1 : 0,
+      ),
+    );
+  }
+  return { statements, keys };
+}
+
+async function commitWithPhotos(env: Env, statements: D1PreparedStatement[], keys: string[]): Promise<void> {
+  try {
+    await env.DB.batch(statements);
+  } catch (err) {
+    // The rows were not written: remove the files so nothing orphaned stays in storage.
+    if (keys.length) await env.PHOTOS.delete(keys).catch(() => undefined);
+    throw err;
+  }
+}
+
+export async function createHouse(req: Request, env: Env): Promise<Response> {
+  const form = await readMultipart(req);
+  assertHoneypotEmpty(form.get('website'));
+
+  const title = cleanText(form.get('title'), { field: 'title', label: 'Nome', min: 3, max: 80 });
+  assertNoContactSpam(title, 'title');
+  const description = cleanText(form.get('description'), {
+    field: 'description',
+    label: 'Descrição',
+    min: 0,
+    max: 600,
+    multiline: true,
+  });
+  assertNoContactSpam(description, 'description');
+  const address = cleanText(form.get('address'), { field: 'address', label: 'Morada', min: 0, max: 140 });
+  if (/https?:\/\/|www\.|@/i.test(address)) throw invalid('address', 'Morada inválida.');
+  const lat = parseCoordinate(form.get('lat'), 'lat');
+  const lng = parseCoordinate(form.get('lng'), 'lng');
+  assertConsent(form);
+  const photos = await readPhotos(form);
+  // The season always comes from the site's active mode, never from the client.
+  const { season } = await getSettings(env);
+
+  if (form.get('confirmNotDuplicate') !== 'yes') {
+    const nearby = await findNearbyHouse(env, lat, lng, season);
+    if (nearby) {
+      throw new HttpError(409, 'duplicate', 'Já existe uma casa registada neste local.', { existing: nearby });
+    }
+  }
+
+  // Turnstile first: requests without a valid token must not use up a shared network's limits.
+  await verifyTurnstile(env, form.get('turnstileToken'), req, 'create_house');
+  const ipHash = await privateHash(env, 'ip', clientNetwork(req));
+  await assertNotBlocked(env, ipHash);
+  await rateLimit(env, 'house', ipHash, LIMITS.createHouse);
+  if (photos.length) await rateLimit(env, 'photo', ipHash, LIMITS.photos, photos.length);
+
+  // In approval mode or during a surge the house waits for a moderator; its photos go with it.
+  const hold = needsReview(title, description, address) || (await mustHoldNewContent(env));
+  const id = newId();
+  const now = nowSeconds();
+  const { statements, keys } = await storePhotos(env, id, photos, ipHash, hold);
+  await commitWithPhotos(
+    env,
+    [
+      env.DB.prepare(
+        `INSERT INTO houses (id, title, description, address, lat, lng, season, creator_hash, created_at, updated_at, status, pending)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9, ?10, ?11)`,
+      ).bind(id, title, description, address, lat, lng, season, ipHash, now, hold ? 'hidden' : 'visible', hold ? 1 : 0),
+      ...statements,
+      refreshHouseStats(env, id),
+    ],
+    keys,
+  );
+  return json({ id, pending: hold }, 201);
+}
+
+export async function addPhotos(req: Request, env: Env, rawId: string): Promise<Response> {
+  const houseId = parseId(rawId);
+  const form = await readMultipart(req);
+  assertHoneypotEmpty(form.get('website'));
+  assertConsent(form);
+  const photos = await readPhotos(form);
+  if (photos.length === 0) throw invalid('photos', 'Escolhe pelo menos uma foto.');
+
+  await requireActiveHouse(env, houseId);
+  const counted = await env.DB.prepare(`SELECT COUNT(*) AS total FROM photos WHERE house_id = ?1 AND status != 'deleted'`)
+    .bind(houseId)
+    .first<{ total: number }>();
+  if ((counted?.total ?? 0) + photos.length > MAX_PHOTOS_PER_HOUSE) {
+    throw invalid('photos', 'Esta casa já tem o número máximo de fotos.');
+  }
+
+  await verifyTurnstile(env, form.get('turnstileToken'), req, 'add_photos');
+  const ipHash = await privateHash(env, 'ip', clientNetwork(req));
+  await assertNotBlocked(env, ipHash);
+  await rateLimit(env, 'photo', ipHash, LIMITS.photos, photos.length);
+
+  const hold = await mustHoldNewContent(env);
+  const { statements, keys } = await storePhotos(env, houseId, photos, ipHash, hold);
+  await commitWithPhotos(env, [...statements, refreshHouseStats(env, houseId)], keys);
+  return json({ added: photos.length, pending: hold }, 201);
+}
+
+const PHOTO_PATH = /^\/photos\/([A-Za-z0-9]{12})(-t)?\.jpg$/;
+
+export async function servePhoto(req: Request, env: Env, pathname: string): Promise<Response> {
+  const match = PHOTO_PATH.exec(pathname);
+  if (!match) throw new HttpError(404, 'not_found', 'Não encontrado.');
+  const photoId = match[1]!;
+  const thumb = match[2] !== undefined;
+  const row = await env.DB.prepare(
+    `SELECT p.house_id FROM photos p JOIN houses h ON h.id = p.house_id
+      WHERE p.id = ?1 AND p.status = 'visible' AND h.status = 'visible'`,
+  )
+    .bind(photoId)
+    .first<{ house_id: string }>();
+  if (!row) throw new HttpError(404, 'not_found', 'Não encontrado.');
+
+  const object = await env.PHOTOS.get(photoKey(row.house_id, photoId, thumb), {
+    onlyIf: req.headers,
+  });
+  if (!object) throw new HttpError(404, 'not_found', 'Não encontrado.');
+
+  const headers = new Headers({
+    'Content-Type': 'image/jpeg',
+    'Cache-Control': 'public, max-age=3600',
+    ETag: object.httpEtag,
+    'X-Content-Type-Options': 'nosniff',
+    'Content-Security-Policy': "default-src 'none'; sandbox",
+    'Cross-Origin-Resource-Policy': 'same-site',
+  });
+  // R2 returns an object without a body when the client's cached copy is still current.
+  if (!('body' in object)) return new Response(null, { status: 304, headers });
+  return new Response(object.body, { headers });
+}
