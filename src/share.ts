@@ -63,8 +63,9 @@ export async function sharePage(req: Request, env: Env): Promise<Response> {
   const match = HOUSE_PATH.exec(url.pathname);
   const preview = (match?.[1] && (await housePreview(env, match[1]))) || homePreview(season);
 
-  // Any path gives back index.html (single-page app); asking for / keeps it simple.
-  const page = await env.ASSETS.fetch(new Request(new URL('/', url), { headers: req.headers }));
+  // Any path gives back index.html (single-page app); asking for / keeps it simple. No conditional
+  // headers: a 304 for the static file would become an empty page once the tags are rewritten.
+  const page = await env.ASSETS.fetch(new Request(new URL('/', url)));
   const remove = { element: (el: Element) => void el.remove() };
   const res = new HTMLRewriter()
     .on('title', { element: (el) => void el.setInnerContent(preview.title) })
@@ -75,6 +76,9 @@ export async function sharePage(req: Request, env: Env): Promise<Response> {
     .transform(page);
 
   const headers = new Headers(res.headers);
+  // The page differs from the static file, so its validators would lie.
+  headers.delete('ETag');
+  headers.delete('Last-Modified');
   headers.set('Cache-Control', 'public, max-age=60');
   return new Response(req.method === 'HEAD' ? null : res.body, { status: 200, headers });
 }

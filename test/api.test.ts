@@ -993,6 +993,14 @@ describe('link previews', () => {
     expect(html).toContain('id="map"');
   });
 
+  it('sends the whole page again to a browser that has it cached', async () => {
+    const first = await call('/', { origin: null });
+    expect(first.headers.get('ETag')).toBeNull();
+    const again = await call('/', { origin: null, headers: { 'If-None-Match': '"anything"', 'If-Modified-Since': new Date().toUTCString() } });
+    expect(again.status).toBe(200);
+    expect(await again.text()).toContain('id="map"');
+  });
+
   it('falls back to the season card for the front page and unknown houses', async () => {
     for (const path of ['/', '/casa/naoexiste123']) {
       const html = await (await call(path, { origin: null })).text();

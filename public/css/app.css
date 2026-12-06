@@ -1452,7 +1452,9 @@ html[data-season='halloween'] .pin .pin-pumpkin {
 /* ---------- front page ---------- */
 
 .panel.home,
-.panel.home:focus {
+.panel.home:focus,
+.panel.page,
+.panel.page:focus {
   left: 0;
   right: 0;
   top: calc(var(--topbar) + var(--safe-top));
@@ -1469,8 +1471,21 @@ html[data-season='halloween'] .pin .pin-pumpkin {
     var(--bg);
 }
 
-.panel.home::before {
+.panel.home::before,
+.panel.page::before {
   display: none;
+}
+
+/* Full-page forms (registering a house): the map stays hidden behind until it is needed. */
+.panel.page,
+.panel.page:focus {
+  padding: 36px 16px 32px;
+}
+
+.panel.page > * {
+  max-width: 640px;
+  margin-left: auto;
+  margin-right: auto;
 }
 
 .panel.home > * {
@@ -1880,7 +1895,8 @@ html[data-season='halloween'] .home-section h2::after {
   background: var(--surface-2);
 }
 
-body[data-view='home'] .map-fab {
+body[data-view='home'] .map-fab,
+body[data-view='page'] .map-fab {
   display: none;
 }
 

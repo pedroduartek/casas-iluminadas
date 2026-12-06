@@ -1,5 +1,6 @@
 import { api } from './api.js';
 import { initFullscreen } from './fullscreen.js';
+import { initSheetDrag } from './sheet-drag.js';
 import { initMap, invalidateSize, locate } from './map.js';
 import { applySeason, pageTitle, season } from './season.js';
 import { preloadTurnstile, setSiteKey } from './turnstile.js';
@@ -65,6 +66,9 @@ function route() {
     document.title = pageTitle('Lista');
   } else if (path === '/nova') {
     setActiveNav('add');
+    // A full page over the map; the map shows only while choosing the place.
+    panel.className = 'panel page';
+    document.body.dataset.view = 'page';
     cleanup = renderAdd(panel, ctx);
     document.title = pageTitle('Registar casa');
   } else if (path === '/mapa') {
@@ -126,6 +130,7 @@ document.body.addEventListener('transitionend', (event) => {
 async function start() {
   applySeason(season());
   initFullscreen();
+  initSheetDrag(panel, close);
   if (!window.L) {
     toast('Não foi possível carregar o mapa. Recarrega a página.', 'error');
     return;

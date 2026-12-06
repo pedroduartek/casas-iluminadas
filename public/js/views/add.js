@@ -9,31 +9,38 @@ import { fill, h, icon, openDialog, toast } from '../ui.js';
 const MIN_ZOOM = 16;
 const MAX_PHOTOS = 5;
 
-// The draft survives going back to the map to change the location.
+// The draft survives opening the map to choose the place, and leaving the page.
 let draft = null;
+// Closes the map picker when it is open (set while picking).
+let closePicker = null;
 
 function freshDraft() {
-  return { location: null, title: '', address: '', description: '', photos: [], consent: false };
+  return { location: null, title: '', description: '', photos: [], consent: false };
 }
 
 export function renderAdd(panel, { navigate, close }) {
   if (!draft) draft = freshDraft();
-  if (!draft.location) return pickLocation(panel, close);
   renderForm(panel, navigate, close);
-  return () => undefined;
+  return () => closePicker?.();
 }
 
-function pickLocation(panel, close) {
-  panel.hidden = true;
+/**
+ * Shows the map to choose the house's place, starting where the person is (or on the place
+ * already chosen). It has its own history entry, so the phone's back button returns to the form.
+ */
+function pickLocation(panel, done) {
   const picker = document.getElementById('picker');
   const map = getMap();
-  picker.hidden = false;
-  document.body.classList.add('picking');
-  map.invalidateSize();
-
   const hint = document.getElementById('picker-hint');
   const confirm = document.getElementById('picker-confirm');
   const cancel = document.getElementById('picker-cancel');
+
+  history.pushState({ fromApp: true, picker: true }, '', location.pathname);
+  panel.hidden = true;
+  picker.hidden = false;
+  document.body.dataset.view = 'map';
+  document.body.classList.add('picking');
+  map.invalidateSize();
 
   const update = () => {
     const precise = map.getZoom() >= MIN_ZOOM;
@@ -49,30 +56,25 @@ function pickLocation(panel, close) {
     }
     const c = map.getCenter();
     draft.location = { lat: c.lat, lng: c.lng };
-    cleanup();
-    renderForm(panel, null, close);
-    panel.hidden = false;
-  };
-  const onCancel = () => {
-    draft = null;
-    close();
+    done();
   };
 
   confirm.addEventListener('click', onConfirm);
-  cancel.addEventListener('click', onCancel);
+  cancel.addEventListener('click', done);
   map.on('zoomend', update);
   update();
+  if (draft.location) map.setView([draft.location.lat, draft.location.lng], 18, { animate: false });
   // Most houses are registered on the spot: start zoomed in on where the person is.
-  locate({ zoom: 18, quiet: true });
+  else locate({ zoom: 18, quiet: true });
 
-  function cleanup() {
+  closePicker = () => {
+    closePicker = null;
     picker.hidden = true;
     document.body.classList.remove('picking');
     confirm.removeEventListener('click', onConfirm);
-    cancel.removeEventListener('click', onCancel);
+    cancel.removeEventListener('click', done);
     map.off('zoomend', update);
-  }
-  return cleanup;
+  };
 }
 
 function renderForm(panel, _navigate, close) {
@@ -82,7 +84,6 @@ function renderForm(panel, _navigate, close) {
     h('label', { class: 'field' }, h('span', { class: 'field-label', text: label }), control, hint ? h('span', { class: 'hint', text: hint }) : null);
 
   const title = h('input', { type: 'text', name: 'title', required: true, minlength: 3, maxlength: 80, value: draft.title, placeholder: seasonText().titlePlaceholder });
-  const address = h('input', { type: 'text', name: 'address', maxlength: 140, value: draft.address, autocomplete: 'off', placeholder: 'Rua e localidade (opcional)' });
   const description = h('textarea', { name: 'description', maxlength: 600, rows: 3, placeholder: seasonText().descriptionPlaceholder });
   description.value = draft.description;
   const honeypot = h('input', { type: 'text', name: 'website', tabindex: '-1', autocomplete: 'off', class: 'hp', 'aria-hidden': 'true' });
@@ -92,7 +93,6 @@ function renderForm(panel, _navigate, close) {
 
   const sync = () => {
     draft.title = title.value;
-    draft.address = address.value;
     draft.description = description.value;
     draft.consent = consent.checked;
   };
@@ -144,28 +144,27 @@ function renderForm(panel, _navigate, close) {
   };
   renderPhotos();
 
+  // Opening the map adds a history entry; going back (button or phone) redraws this form.
+  const openMap = () => {
+    sync();
+    pickLocation(panel, () => history.back());
+  };
+  const locationControl = draft.location
+    ? h(
+        'div',
+        { class: 'location-line' },
+        icon('pin'),
+        h('span', { text: 'Local marcado no mapa' }),
+        h('button', { type: 'button', class: 'link-button', text: 'Alterar', onclick: openMap }),
+      )
+    : h('button', { type: 'button', class: 'button secondary block-button', onclick: openMap }, icon('pin'), 'Escolher no mapa');
+
   const form = h(
     'form',
     { class: 'add-form', novalidate: true },
     h('div', { class: 'sheet-head' }, h('h1', { text: 'Registar uma casa' }), h('button', { type: 'button', class: 'icon-button close', 'aria-label': 'Fechar', onclick: () => { draft = null; close(); } }, icon('close'))),
-    h(
-      'div',
-      { class: 'location-line' },
-      icon('pin'),
-      h('span', { text: 'Local marcado no mapa' }),
-      h('button', {
-        type: 'button',
-        class: 'link-button',
-        text: 'Alterar',
-        onclick: () => {
-          sync();
-          draft.location = null;
-          navigate('/nova');
-        },
-      }),
-    ),
     field('Nome *', title, 'Um nome simpático. Não escrevas o nome dos moradores.'),
-    field('Morada', address),
+    h('div', { class: 'field' }, h('span', { class: 'field-label', text: 'Local *' }), locationControl),
     field('Descrição', description),
     h('div', { class: 'field' }, h('span', { class: 'field-label', text: `Fotos e vídeos (até ${MAX_PHOTOS})` }), photoGrid),
     honeypot,
@@ -179,6 +178,11 @@ function renderForm(panel, _navigate, close) {
     if (title.value.trim().length < 3) {
       toast('Escreve um nome com pelo menos 3 letras.', 'error');
       title.focus();
+      return;
+    }
+    if (!draft.location) {
+      toast('Escolhe no mapa onde fica a casa.', 'error');
+      openMap();
       return;
     }
     if (!consent.checked) {
@@ -195,7 +199,6 @@ function renderForm(panel, _navigate, close) {
       const turnstileToken = await getTurnstileToken('create_house');
       const data = new FormData();
       data.append('title', title.value);
-      data.append('address', address.value);
       data.append('description', description.value);
       data.append('lat', String(draft.location.lat));
       data.append('lng', String(draft.location.lng));
