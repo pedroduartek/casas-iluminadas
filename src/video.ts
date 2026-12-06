@@ -1,7 +1,7 @@
 import { HttpError } from './http';
 
-// Short clips recorded in the site's own camera. Videos cannot be re-encoded in a Worker the way
-// photos are, so they are checked instead: known container, small, short, and no location data.
+// Short clips recorded in the page (the camera, or a gallery clip re-recorded). Videos cannot be re-encoded in a Worker the way
+// photos are, so they are checked instead: known container, small, short, no sound and no location data.
 export const MAX_VIDEO_BYTES = 6 * 1024 * 1024;
 // The camera stops at 5 s; a little slack for container rounding.
 const MAX_VIDEO_MS = 6500;
@@ -58,6 +58,7 @@ export function checkVideo(data: Uint8Array): CheckedVideo {
     // Metadata sits at the start or the end of a WebM file, never inside the frames.
     assertNoMarkers(data.subarray(0, 65536));
     assertNoMarkers(data.subarray(Math.max(0, data.length - 65536)));
+    if (webmHasAudio(data.subarray(0, 65536))) throw noSound();
     return { data, mime: 'video/webm' };
   }
   throw bad();
@@ -90,10 +91,31 @@ function checkMp4(data: Uint8Array): void {
     if (type === 'moov') {
       sawMoov = true;
       checkMp4Duration(data.subarray(at + header, at + size));
+      if (mp4HasAudio(data.subarray(at + header, at + size))) throw noSound();
     }
     at += size;
   }
   if (!sawMoov) throw bad();
+}
+
+const noSound = () => bad('O vídeo não pode ter som.');
+
+/** A sound track's handler box: 'hdlr', 4 bytes of version and flags, 4 bytes unused, then 'soun'. */
+function mp4HasAudio(moov: Uint8Array): boolean {
+  const hdlr = new TextEncoder().encode('hdlr');
+  for (let i = moov.indexOf(0x68); i !== -1 && i + 16 <= moov.length; i = moov.indexOf(0x68, i + 1)) {
+    if (moov[i + 1] !== hdlr[1] || moov[i + 2] !== hdlr[2] || moov[i + 3] !== hdlr[3]) continue;
+    if (String.fromCharCode(moov[i + 12]!, moov[i + 13]!, moov[i + 14]!, moov[i + 15]!) === 'soun') return true;
+  }
+  return false;
+}
+
+/** WebM names each track's codec in a CodecID element (0x86); audio codecs start with "A_". */
+function webmHasAudio(head: Uint8Array): boolean {
+  for (let i = head.indexOf(0x86); i !== -1 && i + 3 < head.length; i = head.indexOf(0x86, i + 1)) {
+    if ((head[i + 1]! & 0x80) && head[i + 2] === 0x41 && head[i + 3] === 0x5f) return true;
+  }
+  return false;
 }
 
 function checkMp4Duration(moov: Uint8Array): void {

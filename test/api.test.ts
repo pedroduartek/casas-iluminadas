@@ -944,6 +944,18 @@ describe('videos', () => {
     expect(located.status).toBe(400);
     expect((await getHouse(id)).photos).toEqual([]);
   });
+
+  it('refuses clips with sound and takes silent ones', async () => {
+    const id = await createHouse();
+    const handler = (kind: string) => box(ascii('trak'), box(ascii('hdlr'), [0, 0, 0, 0, 0, 0, 0, 0, ...ascii(kind), ...new Array(12).fill(0), 0]));
+    const loud = await upload(id, mp4(4, [...handler('vide'), ...handler('soun')]), 'video/mp4');
+    expect(loud.status).toBe(400);
+    expect(((await loud.json()) as any).error.message).toContain('som');
+    const loudWebm = new Uint8Array([...webm().subarray(0, 12), 0x86, 0x86, ...ascii('A_OPUS'), ...new Array(3000).fill(1)]);
+    expect((await upload(id, loudWebm, 'video/webm')).status).toBe(400);
+    expect((await getHouse(id)).photos).toEqual([]);
+    expect((await upload(id, mp4(4, handler('vide')), 'video/mp4')).status).toBe(201);
+  });
 });
 
 describe('home page', () => {
