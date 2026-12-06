@@ -1828,9 +1828,8 @@ body:not([data-view='home']) {
   transition: left 0.35s ease, transform 0.35s ease, gap 0.35s ease;
 }
 
-.animated .brand-icon,
-.animated .brand-name {
-  transition: width 0.35s ease, height 0.35s ease, font-size 0.35s ease;
+.brand-icon {
+  filter: drop-shadow(0 0 0 rgba(var(--glow-rgb), 0));
 }
 
 body:not([data-view='home']) .brand {
@@ -1845,22 +1844,66 @@ body:not([data-view='home']) .brand-icon {
   filter: drop-shadow(0 0 8px rgba(var(--glow-rgb), 0.55));
 }
 
-body:not([data-view='home']) .brand-name {
+/* Gradient ends and glow are registered so they fade with the size instead of switching at once. */
+@property --brand-top {
+  syntax: '<color>';
+  inherits: false;
+  initial-value: #f3d48a;
+}
+
+@property --brand-bottom {
+  syntax: '<color>';
+  inherits: false;
+  initial-value: #f3d48a;
+}
+
+@property --brand-glow {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+
+/* The pulse always runs and scales the glow, so on the front page (no glow) it shows nothing,
+   and leaving a view never cuts the pulse off mid-way. */
+@property --brand-pulse {
+  syntax: '<number>';
+  inherits: false;
+  initial-value: 1;
+}
+
+.brand-name {
+  --brand-top: var(--title);
+  --brand-bottom: var(--title);
+  --brand-glow: 0px;
   white-space: nowrap;
-  font-size: 1.7rem;
-  font-weight: 800;
-  letter-spacing: 0.2px;
-  background: linear-gradient(180deg, #fff6d8 0%, var(--title) 45%, var(--gold-strong) 100%);
+  background: linear-gradient(180deg, var(--brand-top) 0%, var(--title) 45%, var(--brand-bottom) 100%);
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
-  filter: drop-shadow(0 0 10px rgba(var(--glow-rgb), 0.55));
+  filter: drop-shadow(0 0 calc(var(--brand-glow) * var(--brand-pulse)) rgba(var(--glow-rgb), 0.6));
   animation: brand-glow 3.2s ease-in-out infinite;
+}
+
+.animated .brand-name {
+  transition: font-size 0.35s ease, --brand-top 0.35s ease, --brand-bottom 0.35s ease, --brand-glow 0.35s ease;
+}
+
+.animated .brand-icon {
+  transition: width 0.35s ease, height 0.35s ease, filter 0.35s ease;
+}
+
+body:not([data-view='home']) .brand-name {
+  --brand-top: #fff6d8;
+  --brand-bottom: var(--gold-strong);
+  --brand-glow: 10px;
+  font-size: 1.7rem;
+  font-weight: 800;
+  letter-spacing: 0.2px;
 }
 
 @keyframes brand-glow {
   50% {
-    filter: drop-shadow(0 0 16px rgba(var(--glow-rgb), 0.85));
+    --brand-pulse: 1.6;
   }
 }
 
@@ -1872,7 +1915,7 @@ body:not([data-view='home']) .brand-name {
     transition: none;
   }
 
-  body:not([data-view='home']) .brand-name {
+  .brand-name {
     animation: none;
   }
 }
