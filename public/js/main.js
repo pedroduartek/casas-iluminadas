@@ -62,6 +62,8 @@ function route() {
     document.title = pageTitle('Casa');
   } else if (path === '/lista') {
     setActiveNav('list');
+    panel.className = 'panel page';
+    document.body.dataset.view = 'page';
     cleanup = renderList(panel, ctx);
     document.title = pageTitle('Lista');
   } else if (path === '/nova') {
