@@ -131,6 +131,43 @@ export async function listHouses(req: Request, env: Env): Promise<Response> {
   );
 }
 
+const FEATURED = 8;
+
+/** The home page: the best rated houses of the season, or the newest while nobody has rated yet. */
+export async function featuredHouses(env: Env): Promise<Response> {
+  const { season } = await getSettings(env);
+  const card = `id, title, address, rating_sum, rating_count, photo_count, cover_photo_id`;
+  const [total, rated, recent] = await env.DB.batch([
+    env.DB.prepare(`SELECT COUNT(*) AS n FROM houses WHERE status = 'visible' AND season = ?1`).bind(season),
+    // Same Bayesian score as the list: a single 5-star vote does not beat a well-loved house.
+    env.DB.prepare(
+      `SELECT ${card} FROM houses WHERE status = 'visible' AND season = ?1 AND rating_count > 0
+        ORDER BY (rating_sum + ?2) / (rating_count + ?3) DESC, rating_count DESC LIMIT ?4`,
+    ).bind(season, PRIOR_RATING * PRIOR_WEIGHT, PRIOR_WEIGHT, FEATURED),
+    env.DB.prepare(
+      `SELECT ${card} FROM houses WHERE status = 'visible' AND season = ?1 ORDER BY created_at DESC, rowid DESC LIMIT ?2`,
+    ).bind(season, FEATURED),
+  ]);
+  const toCard = (r: HouseRow & { address: string }) => ({
+    id: r.id,
+    title: r.title,
+    address: r.address,
+    rating: averageRating(r),
+    ratingCount: r.rating_count,
+    photoCount: r.photo_count,
+    cover: r.cover_photo_id,
+  });
+  return json(
+    {
+      total: Number((total?.results[0] as { n?: number } | undefined)?.n ?? 0),
+      topRated: ((rated?.results ?? []) as (HouseRow & { address: string })[]).map(toCard),
+      recent: ((recent?.results ?? []) as (HouseRow & { address: string })[]).map(toCard),
+    },
+    200,
+    { 'Cache-Control': 'public, max-age=60' },
+  );
+}
+
 export async function getHouse(env: Env, rawId: string): Promise<Response> {
   const id = parseId(rawId);
   const house = await env.DB.prepare(

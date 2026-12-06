@@ -10,7 +10,7 @@ const SEASONS = {
     tagline: 'o mapa das casas mais iluminadas',
     titlePlaceholder: 'Ex.: A casa das renas',
     descriptionPlaceholder: 'Horário das luzes, o que tem de especial… (opcional)',
-    intro: 'mapa feito por todos com as casas mais bem decoradas no Natal',
+    heroLead: 'Descobre as casas mais iluminadas perto de ti, vê as fotos e vai lá ver as luzes ao vivo.',
     themeColor: '#0b1020',
   },
   halloween: {
@@ -21,7 +21,7 @@ const SEASONS = {
     tagline: 'o mapa das casas mais assustadoras',
     titlePlaceholder: 'Ex.: A casa das abóboras',
     descriptionPlaceholder: 'Horário, se dão doces, o que tem de especial… (opcional)',
-    intro: 'mapa feito por todos com as casas mais bem decoradas no Halloween',
+    heroLead: 'Descobre as casas mais assustadoras perto de ti, vê as fotos e vai lá, se tiveres coragem.',
     themeColor: '#120b18',
   },
 };

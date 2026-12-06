@@ -38,6 +38,7 @@ function postJson(path, data) {
 
 export const api = {
   config: () => request('/api/config'),
+  featured: () => request('/api/featured'),
   houses: (bbox, signal) => request(`/api/houses?bbox=${bbox.map((n) => n.toFixed(5)).join(',')}`, { signal }),
   house: (id) => request(`/api/houses/${encodeURIComponent(id)}`),
   createHouse: (form) => request('/api/houses', { method: 'POST', body: form }),

@@ -941,3 +941,19 @@ describe('videos', () => {
     expect((await getHouse(id)).photos).toEqual([]);
   });
 });
+
+describe('home page', () => {
+  it('lists the best rated houses of the season, and the newest ones', async () => {
+    const plain = await createHouse();
+    const loved = await createHouse();
+    for (let i = 0; i < 3; i++) {
+      const res = await call(`/api/houses/${loved}/rating`, { json: { stars: 5, deviceId: `device-home-${i}-0123456789`, turnstileToken: 't' } });
+      expect(res.status).toBe(200);
+    }
+    const data = (await (await call('/api/featured')).json()) as any;
+    expect(data.total).toBeGreaterThanOrEqual(2);
+    expect(data.topRated.find((h: any) => h.id === loved)).toMatchObject({ rating: 5, ratingCount: 3 });
+    expect(data.topRated.map((h: any) => h.id)).not.toContain(plain);
+    expect(data.recent.map((h: any) => h.id)).toEqual(expect.arrayContaining([loved, plain]));
+  });
+});

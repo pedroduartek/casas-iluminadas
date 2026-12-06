@@ -205,7 +205,7 @@ function renderForm(panel, _navigate, close) {
       draft = null;
       if (pending) {
         toast('Recebemos a casa. Fica visível depois de revista pela moderação.');
-        navigate('/');
+        navigate('/mapa');
         return;
       }
       toast('Casa publicada. Obrigado!');

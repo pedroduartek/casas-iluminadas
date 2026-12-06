@@ -3,8 +3,8 @@ import { initMap, invalidateSize, locate } from './map.js';
 import { applySeason, pageTitle, season } from './season.js';
 import { preloadTurnstile, setSiteKey } from './turnstile.js';
 import { toast } from './ui.js';
-import { renderAbout } from './views/about.js';
 import { renderAdd } from './views/add.js';
+import { renderHome } from './views/home.js';
 import { closeViewer, renderHouse } from './views/house.js';
 import { renderList } from './views/list.js';
 
@@ -27,7 +27,7 @@ function navigate(path, { replace = false } = {}) {
 function close() {
   // Go back if the previous page was ours (keeps the phone's back button natural).
   if (history.state?.fromApp) history.back();
-  else navigate('/');
+  else navigate('/mapa');
 }
 
 function setActiveNav(name) {
@@ -66,16 +66,19 @@ function route() {
     setActiveNav('add');
     cleanup = renderAdd(panel, ctx);
     document.title = pageTitle('Registar casa');
-  } else if (path === '/sobre') {
-    setActiveNav('about');
-    renderAbout(panel, ctx);
-    document.title = pageTitle('Sobre');
-  } else {
-    if (path !== '/') history.replaceState(null, '', '/');
+  } else if (path === '/mapa') {
     setActiveNav('map');
     panel.hidden = true;
     panel.replaceChildren();
     document.body.dataset.view = 'map';
+    document.title = pageTitle('Mapa');
+  } else {
+    // The front page; old links to /sobre land here too, where that text now lives.
+    if (path !== '/') history.replaceState(null, '', '/');
+    setActiveNav('home');
+    panel.className = 'panel home';
+    document.body.dataset.view = 'home';
+    renderHome(panel, ctx);
     document.title = pageTitle('');
   }
   if (!panel.hidden) {
@@ -109,7 +112,11 @@ window.addEventListener('app:navigate', (event) => {
   route();
 });
 
-document.getElementById('locate-button').addEventListener('click', () => locate());
+document.getElementById('locate-button').addEventListener('click', () => {
+  // The location is shown on the map, so leave the front page first.
+  if (document.body.dataset.view === 'home') navigate('/mapa');
+  locate();
+});
 
 async function start() {
   applySeason(season());
@@ -127,7 +134,8 @@ async function start() {
     setSiteKey(config.turnstileSiteKey);
     // Texts and the house form follow the season, so redraw if it differs from the remembered one.
     const changed = applySeason(config.season);
-    if (changed || location.pathname === '/sobre') route();
+    // The front page shows the contact email from the config.
+    if (changed || location.pathname === '/') route();
     if ('requestIdleCallback' in window) requestIdleCallback(preloadTurnstile);
     else setTimeout(preloadTurnstile, 2000);
   } catch (err) {

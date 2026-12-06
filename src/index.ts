@@ -18,7 +18,7 @@ import {
   requireAdmin,
 } from './routes/admin';
 import { getSettings } from './settings';
-import { addPhotos, createHouse, getHouse, listHouses, servePhoto } from './routes/houses';
+import { addPhotos, createHouse, featuredHouses, getHouse, listHouses, servePhoto } from './routes/houses';
 import { addComment, rateHouse, report } from './routes/interactions';
 import { nowSeconds } from './util';
 
@@ -47,6 +47,7 @@ const routes: Route[] = [
     },
   },
   { method: 'GET', pattern: /^\/api\/houses$/, handler: (req, env) => listHouses(req, env) },
+  { method: 'GET', pattern: /^\/api\/featured$/, handler: (_req, env) => featuredHouses(env) },
   { method: 'POST', pattern: /^\/api\/houses$/, handler: (req, env) => createHouse(req, env), write: true },
   { method: 'GET', pattern: new RegExp(`^/api/houses/${ID}$`), handler: (_req, env, [id]) => getHouse(env, id!) },
   {
