@@ -65,6 +65,8 @@ function pickLocation(panel, close) {
   locateButton.addEventListener('click', onLocate);
   map.on('zoomend', update);
   update();
+  // Most houses are registered on the spot: start zoomed in on where the person is.
+  locate({ zoom: 18, quiet: true });
 
   function cleanup() {
     picker.hidden = true;
