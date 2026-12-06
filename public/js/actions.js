@@ -1,6 +1,6 @@
 // Shared write actions: report dialog, photo picking, navigation links.
 import { api } from './api.js';
-import { cameraAvailable, openCamera } from './camera.js';
+import { cameraAvailable, openCamera, prepareGalleryVideo } from './camera.js';
 import { preparePhoto } from './images.js';
 import { getTurnstileToken } from './turnstile.js';
 import { textFor } from './season.js';
@@ -61,7 +61,7 @@ export async function reportDialog(type, id, season) {
 export const RULES_TEXT =
   'Confirmo que as fotos e vídeos são meus, mostram só a decoração exterior vista da rua, sem pessoas identificáveis nem matrículas, e que aceito as regras do site.';
 
-/** Camera (photos and short clips) or gallery (photos). Resolves with the items, photos already resized. */
+/** Camera or gallery, photos and clips of up to 5 s. Resolves with the items, already resized. */
 export async function pickMedia(max) {
   if (!cameraAvailable()) return pickPhotos(max);
   const choice = await openDialog((close) =>
@@ -73,7 +73,7 @@ export async function pickMedia(max) {
         'div',
         { class: 'button-column' },
         h('button', { type: 'button', class: 'button primary', onclick: () => close('camera') }, icon('camera'), 'Tirar foto ou gravar vídeo'),
-        h('button', { type: 'button', class: 'button secondary', onclick: () => close('gallery') }, 'Escolher fotos da galeria'),
+        h('button', { type: 'button', class: 'button secondary', onclick: () => close('gallery') }, 'Escolher da galeria'),
         h('button', { type: 'button', class: 'link-button', text: 'Cancelar', onclick: () => close(null) }),
       ),
     ),
@@ -166,21 +166,26 @@ export function reviewMedia(items, { start = 0, title = 'As tuas fotos', message
   });
 }
 
-/** Lets the person pick photos from the gallery and returns them already resized. */
+/** Lets the person pick photos and short clips from the gallery and returns them ready to upload. */
 function pickPhotos(max) {
   return new Promise((resolve) => {
     // Kept in the document while open: iOS Safari ignores clicks on detached file inputs.
-    const input = h('input', { type: 'file', accept: 'image/*', multiple: max > 1, class: 'sr-only', tabindex: '-1' });
+    const input = h('input', { type: 'file', accept: 'image/*,video/*', multiple: max > 1, class: 'sr-only', tabindex: '-1' });
     document.body.append(input);
     input.addEventListener('cancel', () => input.remove());
     input.addEventListener('change', async () => {
       input.remove();
       const files = [...(input.files ?? [])].slice(0, max);
-      if (input.files && input.files.length > max) toast(`Só podes escolher ${max} fotos de cada vez.`);
+      if (input.files && input.files.length > max) toast(`Só podes escolher ${max} de cada vez.`);
       const photos = [];
       for (const file of files) {
         try {
-          photos.push({ kind: 'photo', ...(await preparePhoto(file)) });
+          if (file.type.startsWith('video/')) {
+            toast('A preparar o vídeo…');
+            photos.push(await prepareGalleryVideo(file));
+          } else {
+            photos.push({ kind: 'photo', ...(await preparePhoto(file)) });
+          }
         } catch (err) {
           toast(err.message, 'error');
         }

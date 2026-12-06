@@ -30,6 +30,75 @@ function grabFrame(video) {
   );
 }
 
+const GALLERY_MAX_SIDE = 1280;
+
+/**
+ * A clip from the gallery, re-recorded in the page like the camera's own clips: that drops the
+ * sound and any location data and keeps it small. Takes as long as the clip plays (at most 5 s).
+ */
+export async function prepareGalleryVideo(file) {
+  const recordType = videoType();
+  if (!recordType) throw new Error('Este browser não consegue preparar vídeos. Usa a câmara do site.');
+  const url = URL.createObjectURL(file);
+  const video = h('video', { muted: true, playsinline: true, preload: 'auto' });
+  video.muted = true;
+  video.src = url;
+  try {
+    await new Promise((resolve, reject) => {
+      video.addEventListener('loadeddata', resolve, { once: true });
+      video.addEventListener('error', () => reject(new Error('Não foi possível abrir este vídeo.')), { once: true });
+    });
+    if (Number.isFinite(video.duration) && video.duration > MAX_VIDEO_SECONDS + 0.5) {
+      throw new Error(`O vídeo pode ter no máximo ${MAX_VIDEO_SECONDS} segundos (este tem ${Math.round(video.duration)} s).`);
+    }
+    const scale = Math.min(1, GALLERY_MAX_SIDE / Math.max(video.videoWidth, video.videoHeight));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(video.videoWidth * scale);
+    canvas.height = Math.round(video.videoHeight * scale);
+    const ctx = canvas.getContext('2d');
+    const draw = () => ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    draw();
+    const firstFrame = await new Promise((resolve, reject) =>
+      canvas.toBlob((blob) => (blob ? resolve(new File([blob], 'video.jpg', { type: 'image/jpeg' })) : reject(new Error('Não foi possível abrir este vídeo.'))), 'image/jpeg', 0.92),
+    );
+    const poster = await preparePhoto(firstFrame);
+    URL.revokeObjectURL(poster.preview);
+
+    const chunks = [];
+    const recorder = new MediaRecorder(canvas.captureStream(30), { mimeType: recordType, videoBitsPerSecond: 2_500_000 });
+    recorder.addEventListener('dataavailable', (event) => event.data.size && chunks.push(event.data));
+    const stopped = new Promise((resolve) => recorder.addEventListener('stop', resolve, { once: true }));
+    let drawing = true;
+    const loop = () => {
+      if (!drawing) return;
+      draw();
+      requestAnimationFrame(loop);
+    };
+    const stop = () => {
+      drawing = false;
+      if (recorder.state === 'recording') recorder.stop();
+    };
+    video.addEventListener('ended', stop, { once: true });
+    const limit = setTimeout(stop, MAX_VIDEO_SECONDS * 1000);
+    recorder.start();
+    await video.play();
+    loop();
+    await stopped;
+    clearTimeout(limit);
+    video.pause();
+
+    const mime = recordType.split(';')[0];
+    const clip = new Blob(chunks, { type: mime });
+    if (clip.size === 0) throw new Error('Não foi possível preparar o vídeo.');
+    if (clip.size > MAX_VIDEO_BYTES) throw new Error('O vídeo ficou demasiado grande.');
+    return { kind: 'video', mime, full: clip, thumb: poster.thumb, preview: URL.createObjectURL(poster.thumb) };
+  } finally {
+    video.removeAttribute('src');
+    video.load();
+    URL.revokeObjectURL(url);
+  }
+}
+
 /** Opens the camera full screen. Resolves with the photos and clips taken (at most `max`). */
 export async function openCamera(max) {
   let stream;

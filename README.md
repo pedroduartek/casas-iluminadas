@@ -3,7 +3,7 @@
 A mobile-first map of decorated houses, for Christmas and for Halloween. Anyone can, without an account:
 
 - see decorated houses on a map or in a list sorted by distance or rating;
-- register a house, add photos and 5-second videos (taken with the site's own camera, or photos from the gallery), comment and rate (1 to 5 stars);
+- register a house, add photos and 5-second videos (taken with the site's own camera or picked from the gallery; gallery clips of up to 5 s are re-recorded on the phone, which drops sound and location data), comment and rate (1 to 5 stars);
 - open the route in the phone's default maps app (geo: link on Android, Apple Maps on iPhone, Google Maps on a computer);
 - report content that breaks the rules.
 
