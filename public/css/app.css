@@ -324,7 +324,8 @@ svg {
   position: fixed;
   z-index: 900;
   left: 50%;
-  top: calc((var(--topbar) + var(--safe-top) + 100vh - var(--nav) - var(--safe-bottom)) / 2);
+  /* The middle of the map, which ends at the top of the confirm bar. */
+  top: calc((var(--topbar) + var(--safe-top) + 100vh - var(--nav) - var(--safe-bottom) - var(--picker-h, 0px)) / 2);
   width: 48px;
   height: 48px;
   transform: translate(-50%, -100%);
@@ -338,17 +339,27 @@ svg {
   height: 48px;
 }
 
+/* Docked under the map, not over it: the map shrinks to the space above (body.picking #map). */
 .picker-bar {
   position: fixed;
   z-index: 950;
-  left: 10px;
-  right: 10px;
-  bottom: calc(var(--nav) + var(--safe-bottom) + 10px);
-  padding: 14px;
-  border-radius: var(--radius);
+  left: 0;
+  right: 0;
+  bottom: calc(var(--nav) + var(--safe-bottom));
+  /* Room at the bottom for the string of lights that hangs from the bottom bar. */
+  padding: 14px 16px 34px;
   background: var(--surface);
-  border: 1px solid var(--line);
-  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.5);
+  border-top: 1px solid var(--line);
+}
+
+.picker-bar > * {
+  max-width: 640px;
+  margin-left: auto;
+  margin-right: auto;
+}
+
+body.picking #map {
+  bottom: calc(var(--nav) + var(--safe-bottom) + var(--picker-h, 0px));
 }
 
 .picker-bar p {

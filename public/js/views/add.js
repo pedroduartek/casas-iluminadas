@@ -40,7 +40,15 @@ function pickLocation(panel, done) {
   picker.hidden = false;
   document.body.dataset.view = 'map';
   document.body.classList.add('picking');
-  map.invalidateSize();
+  // The map ends where the confirm bar starts; it follows the bar's height (text can wrap).
+  const bar = picker.querySelector('.picker-bar');
+  const fit = () => {
+    document.body.style.setProperty('--picker-h', `${bar.offsetHeight}px`);
+    map.invalidateSize();
+  };
+  fit();
+  const resize = new ResizeObserver(fit);
+  resize.observe(bar);
 
   const update = () => {
     const precise = map.getZoom() >= MIN_ZOOM;
@@ -69,6 +77,8 @@ function pickLocation(panel, done) {
 
   closePicker = () => {
     closePicker = null;
+    resize.disconnect();
+    document.body.style.removeProperty('--picker-h');
     picker.hidden = true;
     document.body.classList.remove('picking');
     confirm.removeEventListener('click', onConfirm);
