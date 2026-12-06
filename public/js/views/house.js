@@ -200,6 +200,8 @@ function ratingBlock(house, reload) {
   const mine = storageGet('myRatings', {})[house.id] ?? 0;
   const buttons = [];
   const setActive = (value) => buttons.forEach((b, i) => b.classList.toggle('on', i < value));
+  // Shown from the tap until the saved rating is back on screen.
+  const saving = h('p', { class: 'rate-saving', role: 'status', hidden: true }, h('span', { class: 'spinner' }), 'A guardar a avaliação…');
   const block = h(
     'section',
     { class: 'block' },
@@ -217,15 +219,17 @@ function ratingBlock(house, reload) {
             onclick: async () => {
               buttons.forEach((b) => (b.disabled = true));
               setActive(stars);
+              saving.hidden = false;
               try {
                 const turnstileToken = await getTurnstileToken('rate');
                 const result = await api.rate(house.id, { stars, deviceId: deviceId(), turnstileToken });
                 const ratings = storageGet('myRatings', {});
                 ratings[house.id] = stars;
                 storageSet('myRatings', ratings);
+                await reload();
                 toast(result.held ? 'Obrigado! A tua avaliação conta depois de revista pela moderação.' : 'Obrigado pela avaliação!');
-                reload();
               } catch (err) {
+                saving.hidden = true;
                 setActive(mine);
                 buttons.forEach((b) => (b.disabled = false));
                 toast(err.message, 'error');
@@ -238,6 +242,7 @@ function ratingBlock(house, reload) {
         return button;
       }),
     ),
+    saving,
   );
   setActive(mine);
   return block;

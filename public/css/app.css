@@ -451,6 +451,18 @@ body.picking #map {
   animation: spin 0.8s linear infinite;
 }
 
+.rate-saving {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 10px 0 0;
+  color: var(--muted);
+}
+
+.rate-saving[hidden] {
+  display: none;
+}
+
 @keyframes spin {
   to {
     transform: rotate(360deg);
