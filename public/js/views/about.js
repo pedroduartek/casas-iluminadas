@@ -38,6 +38,7 @@ export function renderAbout(panel, { close, config }) {
         h('li', {}, 'A proteção contra robôs é feita pelo ', h('a', { href: 'https://www.cloudflare.com/privacypolicy/', target: '_blank', rel: 'noopener noreferrer', text: 'Cloudflare Turnstile' }), ' e o mapa usa ', h('a', { href: 'https://www.openstreetmap.org/copyright', target: '_blank', rel: 'noopener noreferrer', text: 'OpenStreetMap' }), '.'),
       ),
       h('p', { class: 'muted', text: t.footer }),
+      h('p', { class: 'muted' }, 'by ', h('a', { href: 'https://github.com/pedroduartek', target: '_blank', rel: 'noopener noreferrer', text: 'pedroduartek' })),
     ),
   );
 }
