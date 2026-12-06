@@ -37,14 +37,16 @@ export async function addComment(req: Request, env: Env, rawId: string): Promise
   const ipHash = await privateHash(env, 'ip', clientNetwork(req));
   const bodyHash = await sha256Hex(text.toLowerCase().replace(/\s+/g, ' '));
   const now = nowSeconds();
-  if ([...text].length >= DEDUPE_MIN_LENGTH) {
-    const repeated = await env.DB.prepare(
-      `SELECT 1 AS dup FROM comments WHERE creator_hash = ?1 AND body_hash = ?2 AND created_at > ?3 LIMIT 1`,
-    )
-      .bind(ipHash, bodyHash, now - 86400)
-      .first();
-    if (repeated) throw new HttpError(409, 'duplicate', 'Este comentário já foi publicado.');
-  }
+  // Long texts once a day anywhere; short ones ("Lindo!") may repeat, but not on the same house.
+  const repeated = await env.DB.prepare(
+    `SELECT 1 AS dup FROM comments
+      WHERE creator_hash = ?1 AND body_hash = ?2 AND created_at > ?3 AND status != 'deleted'
+        AND (?4 OR house_id = ?5)
+      LIMIT 1`,
+  )
+    .bind(ipHash, bodyHash, now - 86400, [...text].length >= DEDUPE_MIN_LENGTH ? 1 : 0, houseId)
+    .first();
+  if (repeated) throw new HttpError(409, 'duplicate', 'Este comentário já foi publicado.');
 
   await verifyTurnstile(env, body.turnstileToken, req, 'comment');
   await assertNotBlocked(env, ipHash);

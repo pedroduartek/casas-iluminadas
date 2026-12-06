@@ -283,6 +283,17 @@ describe('comments', () => {
     expect(data.house.commentCount).toBe(1);
   });
 
+  it('refuses a short comment twice on one house but allows it on another', async () => {
+    const id = await createHouse();
+    const other = await createHouse();
+    const ip = newIp();
+    const post = (house: string) => call(`/api/houses/${house}/comments`, { ip, json: { body: 'Incrível', turnstileToken: 't' } });
+    expect((await post(id)).status).toBe(201);
+    expect((await post(id)).status).toBe(409);
+    expect((await post(other)).status).toBe(201);
+    expect((await getHouse(id)).comments).toHaveLength(1);
+  });
+
   it('rate limits comments', async () => {
     const id = await createHouse();
     const ip = newIp();
@@ -446,13 +457,6 @@ describe('review fixes', () => {
     const again = await rate(`device-${'a'.repeat(16)}`, 2);
     expect(again.status).toBe(200);
     expect(await again.json()).toMatchObject({ ratingCount: 3, rating: 4 });
-  });
-
-  it('allows short repeated comments from one network', async () => {
-    const id = await createHouse();
-    const ip = newIp();
-    expect((await call(`/api/houses/${id}/comments`, { ip, json: { body: 'Lindo!', turnstileToken: 't' } })).status).toBe(201);
-    expect((await call(`/api/houses/${id}/comments`, { ip, json: { body: 'Lindo!', turnstileToken: 't' } })).status).toBe(201);
   });
 
   it('never auto-hides an item a moderator approved', async () => {
