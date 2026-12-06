@@ -18,6 +18,7 @@ import {
   requireAdmin,
 } from './routes/admin';
 import { getSettings } from './settings';
+import { isSharePage, sharePage } from './share';
 import { addPhotos, createHouse, featuredHouses, getHouse, listHouses, servePhoto } from './routes/houses';
 import { addComment, rateHouse, report } from './routes/interactions';
 import { nowSeconds } from './util';
@@ -128,6 +129,8 @@ async function handle(req: Request, env: Env): Promise<Response> {
     if (req.method !== 'GET' && req.method !== 'HEAD') throw new HttpError(405, 'method_not_allowed', 'Método não permitido.');
     return servePhoto(req, env, path);
   }
+
+  if ((req.method === 'GET' || req.method === 'HEAD') && isSharePage(path)) return sharePage(req, env);
 
   let pathMatched = false;
   for (const route of routes) {

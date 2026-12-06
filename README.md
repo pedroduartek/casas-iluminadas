@@ -101,7 +101,7 @@ The site runs on `https://casasiluminadas.com` (bought on Cloudflare Registrar).
 1. `routes` in `wrangler.jsonc` attach `casasiluminadas.com` and `www.casasiluminadas.com` to the worker as custom domains; `npm run deploy` creates their DNS records and certificates.
 2. A Redirect Rule on the zone (Rules > Redirect Rules, "Redirect from WWW to root") sends `www` to the bare domain with a 301, keeping path and query string.
 3. The Turnstile widget lists `casasiluminadas.com` (and the old workers.dev host) among its hostnames.
-4. `og:image` in `public/index.html` is the absolute URL: WhatsApp and Facebook ignore relative image paths in link previews.
+4. Link previews: crawlers do not run JavaScript, so the worker (`src/share.ts`) writes the title, description, image and canonical URL into `index.html` for `/` (per season) and `/casa/<id>` (house name, rating, address, first photo). Images are absolute URLs; `public/icons/og-*.jpg` are the season cards.
 5. `workers_dev` stays on, so links shared before the domain still open; `public/js/host-redirect.js` sends those visitors on to the same path on the domain (workers.dev is not our zone, so no redirect rule can do it).
 6. Optional: set the contact email in the admin board (Settings) so the front page shows it. `CONTACT_EMAIL` in `wrangler.jsonc` is only the default until then.
 

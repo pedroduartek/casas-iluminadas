@@ -60,7 +60,7 @@ export function renderHome(panel, { config, isCurrent }) {
         { class: 'home-steps' },
         h('li', {}, icon('pin'), h('strong', { text: 'Descobre' }), h('span', { text: 'Vê no mapa ou na lista as casas decoradas perto de ti.' })),
         h('li', {}, icon('navigate'), h('strong', { text: 'Vai lá' }), h('span', { text: 'Um toque abre o caminho na app de mapas do teu telemóvel.' })),
-        h('li', {}, icon('star'), h('strong', { text: 'Partilha' }), h('span', { text: 'Tira fotos e vídeos, avalia e comenta. Sem conta, sem registo.' })),
+        h('li', {}, icon('star'), h('strong', { text: 'Partilha' }), h('span', { text: 'Tira fotos e vídeos, avalia e comenta.' })),
       ),
     ),
     h(
