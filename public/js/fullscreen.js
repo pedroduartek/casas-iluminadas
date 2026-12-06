@@ -1,5 +1,5 @@
 // Phones hide the browser bars only in fullscreen, and browsers allow it only on a tap.
-// The top bar button toggles it, and on touch screens the first tap of each visit turns it on.
+// The top bar button toggles it.
 // iPhone Safari has no fullscreen for pages: there the button stays hidden and nothing happens.
 const root = document.documentElement;
 const supported = typeof root.requestFullscreen === 'function' && document.fullscreenEnabled !== false;
@@ -21,13 +21,4 @@ export function initFullscreen() {
   button.addEventListener('click', () => (document.fullscreenElement ? document.exitFullscreen().catch(() => undefined) : enter()));
   document.addEventListener('fullscreenchange', sync);
   sync();
-
-  if (!window.matchMedia('(pointer: coarse)').matches) return;
-  const firstTap = (event) => {
-    window.removeEventListener('touchend', firstTap, true);
-    // A first tap on the button itself is left to the button.
-    if (button.contains(event.target) || document.fullscreenElement) return;
-    enter();
-  };
-  window.addEventListener('touchend', firstTap, { capture: true, passive: true });
 }
