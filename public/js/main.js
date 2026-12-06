@@ -1,4 +1,5 @@
 import { api } from './api.js';
+import { fullscreenOnFirstTap } from './fullscreen.js';
 import { initMap, invalidateSize, locate } from './map.js';
 import { applySeason, pageTitle, season } from './season.js';
 import { preloadTurnstile, setSiteKey } from './turnstile.js';
@@ -120,6 +121,7 @@ document.getElementById('locate-button').addEventListener('click', () => {
 
 async function start() {
   applySeason(season());
+  fullscreenOnFirstTap();
   if (!window.L) {
     toast('Não foi possível carregar o mapa. Recarrega a página.', 'error');
     return;
