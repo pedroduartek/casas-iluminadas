@@ -14,7 +14,7 @@
       "binding": "DB",
       "database_name": "casas-iluminadas",
       // Replace with the id printed by `wrangler d1 create casas-iluminadas`.
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      "database_id": "215ed1f9-6b8a-46d5-8d3b-faad1e974238",
       "migrations_dir": "migrations"
     }
   ],
@@ -26,7 +26,7 @@
   ],
   "vars": {
     // Cloudflare's public test key: always passes. Replace with your own site key before going live.
-    "TURNSTILE_SITE_KEY": "1x00000000000000000000AA",
+    "TURNSTILE_SITE_KEY": "0x4AAAAAAGi-kFvpKIgncpJk",
     // Extra origins allowed to write (comma separated). The worker's own origin is always allowed.
     "ALLOWED_ORIGINS": "",
     "CONTACT_EMAIL": ""
