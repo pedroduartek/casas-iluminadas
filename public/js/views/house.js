@@ -138,36 +138,58 @@ function openViewer(photos, start, house, reload) {
       h(
         'figure',
         { class: 'viewer-slide', 'data-index': index },
-        photo.kind === 'video'
-          ? h('video', {
-              src: photoUrl(photo.id, false, photo.mime),
-              poster: photoUrl(photo.id, true),
-              controls: true,
-              playsinline: true,
-              muted: true,
-              loop: true,
-              preload: 'none',
-              'aria-label': `Vídeo ${index + 1} de ${house.title}`,
-            })
-          : h('div', { class: 'viewer-zoom' }, h('img', { src: photoUrl(photo.id), alt: `Foto ${index + 1} de ${house.title}`, loading: 'lazy', decoding: 'async' })),
         h(
-          'figcaption',
-          {},
-          h('span', { text: `${index + 1} / ${photos.length}` }),
-          h('button', {
-            type: 'button',
-            class: 'link-button light',
-            onclick: () => reportDialog('photo', photo.id, house.season).then((ok) => ok && (dismissViewer(), reload())),
-          }, icon('flag'), photo.kind === 'video' ? 'Denunciar vídeo' : 'Denunciar foto'),
+          'div',
+          { class: 'viewer-zoom' },
+          photo.kind === 'video'
+            ? h('video', {
+                src: photoUrl(photo.id, false, photo.mime),
+                poster: photoUrl(photo.id, true),
+                controls: true,
+                playsinline: true,
+                muted: true,
+                loop: true,
+                preload: 'none',
+                'aria-label': `Vídeo ${index + 1} de ${house.title}`,
+              })
+            : h('img', { src: photoUrl(photo.id), alt: `Foto ${index + 1} de ${house.title}`, loading: 'lazy', decoding: 'async' }),
         ),
       ),
     ),
   );
+  // One bar under the photos: it stays put and follows the photo on screen.
+  let current = start;
+  const counter = h('span', { 'aria-live': 'polite' });
+  const reportLabel = h('span');
+  const report = h('button', {
+    type: 'button',
+    class: 'link-button light',
+    onclick: () => reportDialog('photo', photos[current].id, house.season).then((ok) => ok && (dismissViewer(), reload())),
+  }, icon('flag'), reportLabel);
+  const showCurrent = () => {
+    counter.textContent = `${current + 1} / ${photos.length}`;
+    reportLabel.textContent = photos[current].kind === 'video' ? 'Denunciar vídeo' : 'Denunciar foto';
+  };
+  showCurrent();
+  track.addEventListener('scroll', () => {
+    const index = Math.min(photos.length - 1, Math.max(0, Math.round(track.scrollLeft / Math.max(1, track.clientWidth))));
+    if (index === current) return;
+    current = index;
+    showCurrent();
+    // A clip that slid away stops playing.
+    for (const video of track.querySelectorAll('video')) if (!video.paused) video.pause();
+  }, { passive: true });
+
   fill(viewer,
     h('button', { type: 'button', class: 'icon-button viewer-close', 'aria-label': 'Fechar', onclick: dismissViewer }, icon('close')),
     track,
+    h('div', { class: 'viewer-bar' }, counter, report),
   );
-  for (const img of track.querySelectorAll('.viewer-zoom img')) makeZoomable(img, track);
+  for (const media of track.querySelectorAll('.viewer-zoom > img, .viewer-zoom > video')) makeZoomable(media, track);
+  if (!viewer.dataset.zoomGuard) {
+    viewer.dataset.zoomGuard = 'on';
+    blockPageZoom(viewer);
+  }
   viewer.hidden = false;
   document.addEventListener('keydown', onViewerKey);
   // Its own history entry: the phone's back button closes the viewer instead of the page.
@@ -175,6 +197,17 @@ function openViewer(photos, start, house, reload) {
   requestAnimationFrame(() => {
     track.scrollLeft = start * track.clientWidth;
   });
+}
+
+// Two fingers anywhere in the viewer never zoom the page; the photo or clip zooms on its own.
+function blockPageZoom(viewer) {
+  const block = (event) => {
+    if (event.touches.length > 1 && event.cancelable) event.preventDefault();
+  };
+  viewer.addEventListener('touchstart', block, { passive: false });
+  viewer.addEventListener('touchmove', block, { passive: false });
+  // Safari's own pinch events.
+  for (const type of ['gesturestart', 'gesturechange']) viewer.addEventListener(type, (event) => event.preventDefault());
 }
 
 const MAX_ZOOM = 4;
@@ -314,7 +347,11 @@ function makeZoomable(img, track) {
   });
 
   // Mouse and trackpad.
-  img.addEventListener('dblclick', (event) => toggle(event.clientX, event.clientY));
+  img.addEventListener('dblclick', (event) => {
+    // A clip would otherwise go full screen.
+    event.preventDefault();
+    toggle(event.clientX, event.clientY);
+  });
   img.addEventListener('wheel', (event) => {
     event.preventDefault();
     zoomAt(scale * Math.exp(-event.deltaY * 0.002), event.clientX, event.clientY);

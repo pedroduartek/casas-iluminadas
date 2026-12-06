@@ -747,12 +747,15 @@ body.picking #map {
   inset: 0;
   z-index: 3000;
   background: #000;
+  display: flex;
+  flex-direction: column;
 }
 
 .viewer-track {
   display: flex;
+  flex: 1;
+  min-height: 0;
   width: 100%;
-  height: 100%;
   overflow-x: auto;
   scroll-snap-type: x mandatory;
 }
@@ -768,14 +771,7 @@ body.picking #map {
   scroll-snap-stop: always;
 }
 
-.viewer-slide video {
-  flex: 1;
-  min-height: 0;
-  width: 100%;
-  object-fit: contain;
-}
-
-/* The photo zooms inside its own box; the page itself never zooms. */
+/* The photo or clip zooms inside its own box; the page itself never zooms. */
 .viewer-zoom {
   flex: 1;
   min-height: 0;
@@ -783,7 +779,8 @@ body.picking #map {
   display: flex;
 }
 
-.viewer-zoom img {
+.viewer-zoom img,
+.viewer-zoom video {
   width: 100%;
   height: 100%;
   object-fit: contain;
@@ -793,7 +790,7 @@ body.picking #map {
   -webkit-user-drag: none;
 }
 
-.viewer-zoom img.zoomed {
+.viewer-zoom .zoomed {
   touch-action: none;
   cursor: grab;
 }
@@ -802,12 +799,15 @@ body.picking #map {
   overflow-x: hidden;
 }
 
-.viewer-slide figcaption {
+/* Stays put while the photos slide above it. */
+.viewer-bar {
+  flex: none;
   display: flex;
   justify-content: space-between;
   align-items: center;
   padding: 8px 16px calc(8px + var(--safe-bottom));
   color: #ddd;
+  touch-action: none;
 }
 
 .viewer-close {
