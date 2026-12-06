@@ -96,11 +96,14 @@ Writes fail closed with `503` while any of the three secrets is missing.
 
 ### Custom domain
 
-1. Add the domain to Cloudflare (Websites > Add a site) and point the registrar's nameservers to Cloudflare.
-2. Workers & Pages > `casas-iluminadas` > Settings > Domains & Routes > Add > Custom domain (for example `casasiluminadas.pt` and `www.casasiluminadas.pt`).
-3. Add the domain to the Turnstile widget's hostnames.
-4. In `public/index.html`, change `og:image` to the absolute URL (for example `https://casasiluminadas.pt/icons/og.png`): WhatsApp and Facebook ignore relative image paths in link previews.
-5. Optional: set the contact email in the admin board (Settings) so the About page shows it. `CONTACT_EMAIL` in `wrangler.jsonc` is only the default until then.
+The site runs on `https://casasiluminadas.com` (bought on Cloudflare Registrar). What is set up:
+
+1. `routes` in `wrangler.jsonc` attach `casasiluminadas.com` and `www.casasiluminadas.com` to the worker as custom domains; `npm run deploy` creates their DNS records and certificates.
+2. A Redirect Rule on the zone (Rules > Redirect Rules, "Redirect from WWW to root") sends `www` to the bare domain with a 301, keeping path and query string.
+3. The Turnstile widget lists `casasiluminadas.com` (and the old workers.dev host) among its hostnames.
+4. `og:image` in `public/index.html` is the absolute URL: WhatsApp and Facebook ignore relative image paths in link previews.
+5. `workers_dev` stays on, so links shared before the domain still open.
+6. Optional: set the contact email in the admin board (Settings) so the front page shows it. `CONTACT_EMAIL` in `wrangler.jsonc` is only the default until then.
 
 The worker accepts writes from its own origin automatically. List extra origins only if a second domain must write (`ALLOWED_ORIGINS`, comma separated).
 

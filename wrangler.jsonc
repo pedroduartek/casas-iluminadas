@@ -32,6 +32,14 @@
     "CONTACT_EMAIL": ""
   },
   // Secrets (set with `wrangler secret put`): TURNSTILE_SECRET_KEY, HASH_SALT, ADMIN_TOKEN.
+  // The old workers.dev address stays up so links shared before the domain keep working.
+  "workers_dev": true,
+  "preview_urls": false,
+  // www is redirected to the bare domain by a Cloudflare redirect rule on the zone.
+  "routes": [
+    { "pattern": "casasiluminadas.com", "custom_domain": true },
+    { "pattern": "www.casasiluminadas.com", "custom_domain": true }
+  ],
   "triggers": {
     "crons": ["17 4 * * *"]
   },
