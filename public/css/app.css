@@ -381,7 +381,7 @@ body.picking #map {
   /* Never a sideways scroll: wide rows (the photo strip) scroll inside themselves. */
   overflow-x: hidden;
   overscroll-behavior: contain;
-  padding: 8px 16px 24px;
+  padding: 14px 16px 24px;
   background: var(--surface);
   border-top-left-radius: 20px;
   border-top-right-radius: 20px;
@@ -394,15 +394,6 @@ body.picking #map {
   outline: none;
 }
 
-.panel::before {
-  content: '';
-  display: block;
-  width: 42px;
-  height: 5px;
-  margin: 0 auto 8px;
-  border-radius: 3px;
-  background: var(--line);
-}
 
 @keyframes sheet-in {
   from {

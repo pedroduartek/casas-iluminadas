@@ -1,6 +1,5 @@
 import { api } from './api.js';
 import { initFullscreen } from './fullscreen.js';
-import { initSheetDrag } from './sheet-drag.js';
 import { initMap, invalidateSize, locate } from './map.js';
 import { applySeason, pageTitle, season } from './season.js';
 import { preloadTurnstile, setSiteKey } from './turnstile.js';
@@ -132,7 +131,6 @@ document.body.addEventListener('transitionend', (event) => {
 async function start() {
   applySeason(season());
   initFullscreen();
-  initSheetDrag(panel, close);
   if (!window.L) {
     toast('Não foi possível carregar o mapa. Recarrega a página.', 'error');
     return;

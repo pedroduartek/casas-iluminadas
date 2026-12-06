@@ -72,6 +72,7 @@ export async function renderHouse(panel, id, { close, reload, keepView = false, 
       'div',
       { class: 'button-row wrap' },
       h('button', { type: 'button', class: 'button secondary', onclick: () => shareHouse(house) }, icon('share'), 'Partilhar'),
+      house.inSeason ? h('button', { type: 'button', class: 'button secondary', onclick: () => showOnMap(house) }, icon('map'), 'Ver no mapa') : null,
       house.inSeason ? h('button', { type: 'button', class: 'button secondary', onclick: () => addPhotosFlow(house, reload) }, icon('camera'), 'Adicionar fotos ou vídeos') : null,
     ),
     house.description ? h('p', { class: 'description', text: house.description }) : null,
@@ -86,6 +87,12 @@ export async function renderHouse(panel, id, { close, reload, keepView = false, 
   );
   if (keepView) panel.scrollTop = scroll;
   else focusHouse(house, panel);
+}
+
+/** Leaves the house for the whole map, centred on it; tapping its pin opens it again. */
+function showOnMap(house) {
+  window.dispatchEvent(new CustomEvent('app:navigate', { detail: { path: '/mapa' } }));
+  focusHouse(house);
 }
 
 function closeButton(close) {
