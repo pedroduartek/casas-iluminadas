@@ -7,6 +7,7 @@ import { assertNotBlocked, getSettings, type Season } from '../settings';
 import { photoKey, refreshHouseStats } from '../stats';
 import { mustHoldNewContent, needsReview } from '../abuse';
 import { verifyTurnstile } from '../turnstile';
+import { checkVideo, looksLikeVideo, MAX_VIDEO_BYTES } from '../video';
 import { clientIp, clientNetwork, newId, nowSeconds, privateHash } from '../util';
 import {
   assertHoneypotEmpty,
@@ -144,7 +145,7 @@ export async function getHouse(env: Env, rawId: string): Promise<Response> {
 
   const [photos, comments] = await env.DB.batch([
     env.DB.prepare(
-      `SELECT id, width, height FROM photos WHERE house_id = ?1 AND status = 'visible'
+      `SELECT id, width, height, kind, mime FROM photos WHERE house_id = ?1 AND status = 'visible'
         ORDER BY created_at ASC, id ASC LIMIT ?2`,
     ).bind(id, MAX_PHOTOS_PER_HOUSE),
     env.DB.prepare(
@@ -170,7 +171,7 @@ export async function getHouse(env: Env, rawId: string): Promise<Response> {
       // Out-of-season houses can still be opened from an old link, but not changed.
       inSeason: house.season === season,
     },
-    photos: (photos?.results ?? []) as { id: string; width: number; height: number }[],
+    photos: (photos?.results ?? []) as { id: string; width: number; height: number; kind: string; mime: string }[],
     comments: ((comments?.results ?? []) as { id: string; author: string; body: string; created_at: number }[]).map(
       (c) => ({ id: c.id, author: c.author, body: c.body, createdAt: c.created_at }),
     ),
@@ -178,7 +179,13 @@ export async function getHouse(env: Env, rawId: string): Promise<Response> {
 }
 
 interface PreparedPhoto {
-  full: CleanJpeg;
+  kind: 'photo' | 'video';
+  mime: string;
+  /** The JPEG photo, or the video clip. */
+  data: Uint8Array;
+  width: number;
+  height: number;
+  /** Always a JPEG; for a video, its first frame. */
   thumb: CleanJpeg;
 }
 
@@ -195,13 +202,19 @@ async function readPhotos(form: FormData): Promise<PreparedPhoto[]> {
     const thumb = form.get(`thumb${i}`);
     if (full === null && thumb === null) break;
     if (!(full instanceof File) || !(thumb instanceof File)) throw invalid('photos', 'Foto inválida.');
-    if (full.size === 0 || full.size > MAX_PHOTO_BYTES || thumb.size === 0 || thumb.size > MAX_THUMB_BYTES) {
+    if (full.size === 0 || full.size > MAX_VIDEO_BYTES || thumb.size === 0 || thumb.size > MAX_THUMB_BYTES) {
       throw invalid('photos', 'A foto é demasiado grande.');
     }
-    photos.push({
-      full: sanitizeJpeg(new Uint8Array(await full.arrayBuffer()), MAX_PHOTO_SIDE),
-      thumb: sanitizeJpeg(new Uint8Array(await thumb.arrayBuffer()), MAX_THUMB_SIDE),
-    });
+    const bytes = new Uint8Array(await full.arrayBuffer());
+    const cleanThumb = sanitizeJpeg(new Uint8Array(await thumb.arrayBuffer()), MAX_THUMB_SIDE);
+    if (looksLikeVideo(bytes)) {
+      const video = checkVideo(bytes);
+      photos.push({ kind: 'video', mime: video.mime, data: video.data, width: cleanThumb.width, height: cleanThumb.height, thumb: cleanThumb });
+    } else {
+      if (full.size > MAX_PHOTO_BYTES) throw invalid('photos', 'A foto é demasiado grande.');
+      const photo = sanitizeJpeg(bytes, MAX_PHOTO_SIDE);
+      photos.push({ kind: 'photo', mime: 'image/jpeg', data: photo.data, width: photo.width, height: photo.height, thumb: cleanThumb });
+    }
   }
   return photos;
 }
@@ -223,7 +236,7 @@ async function storePhotos(
   const statements: D1PreparedStatement[] = [];
   const keys: string[] = [];
   if (photos.length === 0) return { statements, keys };
-  const bytes = photos.reduce((sum, p) => sum + p.full.data.length + p.thumb.data.length, 0);
+  const bytes = photos.reduce((sum, p) => sum + p.data.length + p.thumb.data.length, 0);
   // Checked before any write to R2, so the free tier is never exceeded.
   await assertPhotoBudget(env, photos.length, bytes);
   statements.push(addPhotoBytes(env, bytes));
@@ -231,26 +244,27 @@ async function storePhotos(
     const photoId = newId();
     const fullKey = photoKey(houseId, photoId, false);
     const thumbKey = photoKey(houseId, photoId, true);
-    const httpMetadata = { contentType: 'image/jpeg' };
-    await env.PHOTOS.put(fullKey, photo.full.data, { httpMetadata });
+    await env.PHOTOS.put(fullKey, photo.data, { httpMetadata: { contentType: photo.mime } });
     keys.push(fullKey);
-    await env.PHOTOS.put(thumbKey, photo.thumb.data, { httpMetadata });
+    await env.PHOTOS.put(thumbKey, photo.thumb.data, { httpMetadata: { contentType: 'image/jpeg' } });
     keys.push(thumbKey);
     statements.push(
       env.DB.prepare(
-        `INSERT INTO photos (id, house_id, width, height, bytes, thumb_bytes, creator_hash, created_at, status, pending)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)`,
+        `INSERT INTO photos (id, house_id, width, height, bytes, thumb_bytes, creator_hash, created_at, status, pending, kind, mime)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)`,
       ).bind(
         photoId,
         houseId,
-        photo.full.width,
-        photo.full.height,
-        photo.full.data.length,
+        photo.width,
+        photo.height,
+        photo.data.length,
         photo.thumb.data.length,
         creatorHash,
         now,
         hold ? 'hidden' : 'visible',
         hold ? 1 : 0,
+        photo.kind,
+        photo.mime,
       ),
     );
   }
@@ -351,35 +365,50 @@ export async function addPhotos(req: Request, env: Env, rawId: string): Promise<
   return json({ added: photos.length, pending: hold }, 201);
 }
 
-const PHOTO_PATH = /^\/photos\/([A-Za-z0-9]{12})(-t)?\.jpg$/;
+const PHOTO_PATH = /^\/photos\/([A-Za-z0-9]{12})(-t\.jpg|\.jpg|\.mp4|\.webm)$/;
+const EXTENSION: Record<string, string> = { 'image/jpeg': '.jpg', 'video/mp4': '.mp4', 'video/webm': '.webm' };
 
 export async function servePhoto(req: Request, env: Env, pathname: string): Promise<Response> {
   const match = PHOTO_PATH.exec(pathname);
   if (!match) throw new HttpError(404, 'not_found', 'Não encontrado.');
   const photoId = match[1]!;
-  const thumb = match[2] !== undefined;
+  const thumb = match[2] === '-t.jpg';
   const row = await env.DB.prepare(
-    `SELECT p.house_id FROM photos p JOIN houses h ON h.id = p.house_id
+    `SELECT p.house_id, p.mime FROM photos p JOIN houses h ON h.id = p.house_id
       WHERE p.id = ?1 AND p.status = 'visible' AND h.status = 'visible'`,
   )
     .bind(photoId)
-    .first<{ house_id: string }>();
+    .first<{ house_id: string; mime: string }>();
   if (!row) throw new HttpError(404, 'not_found', 'Não encontrado.');
+  const contentType = thumb ? 'image/jpeg' : row.mime;
+  if (!thumb && EXTENSION[row.mime] !== match[2]) throw new HttpError(404, 'not_found', 'Não encontrado.');
 
+  // Range requests: phones (Safari above all) only play videos served in parts.
+  const wantsRange = !thumb && req.headers.has('Range');
   const object = await env.PHOTOS.get(photoKey(row.house_id, photoId, thumb), {
     onlyIf: req.headers,
+    ...(wantsRange ? { range: req.headers } : {}),
   });
   if (!object) throw new HttpError(404, 'not_found', 'Não encontrado.');
 
   const headers = new Headers({
-    'Content-Type': 'image/jpeg',
+    'Content-Type': contentType,
     'Cache-Control': 'public, max-age=3600',
     ETag: object.httpEtag,
+    'Accept-Ranges': 'bytes',
     'X-Content-Type-Options': 'nosniff',
     'Content-Security-Policy': "default-src 'none'; sandbox",
     'Cross-Origin-Resource-Policy': 'same-site',
   });
   // R2 returns an object without a body when the client's cached copy is still current.
   if (!('body' in object)) return new Response(null, { status: 304, headers });
+  const range = object.range as { offset?: number; length?: number; suffix?: number } | undefined;
+  if (wantsRange && range) {
+    const offset = range.suffix !== undefined ? Math.max(0, object.size - range.suffix) : (range.offset ?? 0);
+    const length = range.suffix !== undefined ? object.size - offset : (range.length ?? object.size - offset);
+    headers.set('Content-Range', `bytes ${offset}-${offset + length - 1}/${object.size}`);
+    headers.set('Content-Length', String(length));
+    return new Response(object.body, { status: 206, headers });
+  }
   return new Response(object.body, { headers });
 }

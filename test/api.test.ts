@@ -875,3 +875,69 @@ describe('free-tier budget', () => {
     expect(((await res.json()) as any).error.code).toBe('photo_limit');
   });
 });
+
+describe('videos', () => {
+  const ascii = (s: string) => [...s].map((c) => c.charCodeAt(0));
+  const box = (type: number[], payload: number[]) => {
+    const size = 8 + payload.length;
+    return [size >>> 24, (size >>> 16) & 255, (size >>> 8) & 255, size & 255, ...type, ...payload];
+  };
+  const u32 = (n: number) => [n >>> 24, (n >>> 16) & 255, (n >>> 8) & 255, n & 255];
+  function mp4(seconds: number, extraMoov: number[] = []): Uint8Array {
+    const mvhd = box(ascii('mvhd'), [0, 0, 0, 0, ...u32(0), ...u32(0), ...u32(1000), ...u32(seconds * 1000), ...new Array(80).fill(0)]);
+    const media = new Array(4000).fill(0).map((_, i) => (i * 7) & 255);
+    return new Uint8Array([
+      ...box(ascii('ftyp'), [...ascii('isom'), 0, 0, 2, 0]),
+      ...box(ascii('moov'), [...mvhd, ...extraMoov]),
+      ...box(ascii('mdat'), media),
+    ]);
+  }
+  const webm = () => new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 0x9f, 0x42, 0x82, 0x84, ...ascii('webm'), ...new Array(3000).fill(1)]);
+
+  async function upload(id: string, clip: Uint8Array, type: string) {
+    const form = new FormData();
+    form.set('consent', 'yes');
+    form.set('turnstileToken', 't');
+    form.set('photo0', new File([clip], 'v', { type }));
+    form.set('thumb0', new File([bytes(THUMB)], 't.jpg', { type: 'image/jpeg' }));
+    return call(`/api/houses/${id}/photos`, { form });
+  }
+
+  it('stores a short clip and serves it in ranges', async () => {
+    const id = await createHouse();
+    const clip = mp4(5);
+    expect((await upload(id, clip, 'video/mp4')).status).toBe(201);
+    const video = (await getHouse(id)).photos[0];
+    expect(video).toMatchObject({ kind: 'video', mime: 'video/mp4' });
+
+    const whole = await call(`/photos/${video.id}.mp4`);
+    expect(whole.status).toBe(200);
+    expect(whole.headers.get('Content-Type')).toBe('video/mp4');
+    expect(new Uint8Array(await whole.arrayBuffer())).toEqual(clip);
+
+    const part = await call(`/photos/${video.id}.mp4`, { headers: { Range: 'bytes=0-99' } });
+    expect(part.status).toBe(206);
+    expect(part.headers.get('Content-Range')).toBe(`bytes 0-99/${clip.length}`);
+    expect((await part.arrayBuffer()).byteLength).toBe(100);
+
+    expect((await call(`/photos/${video.id}.jpg`)).status).toBe(404);
+    const thumb = await call(`/photos/${video.id}-t.jpg`);
+    expect(thumb.headers.get('Content-Type')).toBe('image/jpeg');
+  });
+
+  it('takes WebM clips from browsers without MP4 recording', async () => {
+    const id = await createHouse();
+    expect((await upload(id, webm(), 'video/webm')).status).toBe(201);
+    expect((await getHouse(id)).photos[0]).toMatchObject({ kind: 'video', mime: 'video/webm' });
+  });
+
+  it('refuses clips longer than 5 seconds or carrying a location', async () => {
+    const id = await createHouse();
+    const long = await upload(id, mp4(12), 'video/mp4');
+    expect(long.status).toBe(400);
+    expect(((await long.json()) as any).error.message).toContain('5 segundos');
+    const located = await upload(id, mp4(4, box(ascii('udta'), box([0xa9, 0x78, 0x79, 0x7a], ascii('+38.7-009.1/')))), 'video/mp4');
+    expect(located.status).toBe(400);
+    expect((await getHouse(id)).photos).toEqual([]);
+  });
+});

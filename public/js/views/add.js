@@ -1,4 +1,4 @@
-import { pickPhotos, RULES_TEXT } from '../actions.js';
+import { pickMedia, RULES_TEXT } from '../actions.js';
 import { seasonText } from '../season.js';
 import { api } from '../api.js';
 import { appendPhotos } from '../images.js';
@@ -106,8 +106,8 @@ function renderForm(panel, _navigate, close) {
       ...draft.photos.map((photo, i) =>
         h(
           'div',
-          { class: 'photo-thumb' },
-          h('img', { src: photo.preview, alt: `Foto ${i + 1}` }),
+          { class: `photo-thumb${photo.kind === 'video' ? ' video' : ''}` },
+          h('img', { src: photo.preview, alt: photo.kind === 'video' ? `Vídeo ${i + 1}` : `Foto ${i + 1}` }),
           h('button', {
             type: 'button',
             class: 'icon-button remove',
@@ -127,13 +127,13 @@ function renderForm(panel, _navigate, close) {
               type: 'button',
               class: 'photo-add',
               onclick: async () => {
-                const picked = await pickPhotos(MAX_PHOTOS - draft.photos.length);
+                const picked = await pickMedia(MAX_PHOTOS - draft.photos.length);
                 draft.photos.push(...picked);
                 renderPhotos();
               },
             },
             icon('camera'),
-            h('span', { text: 'Adicionar foto' }),
+            h('span', { text: 'Foto ou vídeo' }),
           )
         : null,
     );
@@ -163,7 +163,7 @@ function renderForm(panel, _navigate, close) {
     field('Nome *', title, 'Um nome simpático. Não escrevas o nome dos moradores.'),
     field('Morada', address),
     field('Descrição', description),
-    h('div', { class: 'field' }, h('span', { class: 'field-label', text: `Fotos (até ${MAX_PHOTOS})` }), photoGrid),
+    h('div', { class: 'field' }, h('span', { class: 'field-label', text: `Fotos e vídeos (até ${MAX_PHOTOS})` }), photoGrid),
     honeypot,
     h('label', { class: 'consent' }, consent, h('span', { text: RULES_TEXT })),
     submit,
@@ -186,7 +186,7 @@ function renderForm(panel, _navigate, close) {
 
   async function send(confirmNotDuplicate) {
     submit.disabled = true;
-    submit.textContent = draft.photos.length ? 'A enviar fotos…' : 'A publicar…';
+    submit.textContent = draft.photos.length ? 'A enviar…' : 'A publicar…';
     try {
       const turnstileToken = await getTurnstileToken('create_house');
       const data = new FormData();

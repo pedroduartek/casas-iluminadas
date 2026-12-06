@@ -3,7 +3,7 @@
 A mobile-first map of decorated houses, for Christmas and for Halloween. Anyone can, without an account:
 
 - see decorated houses on a map or in a list sorted by distance or rating;
-- register a house, upload photos, comment and rate (1 to 5 stars);
+- register a house, add photos and 5-second videos (taken with the site's own camera, or photos from the gallery), comment and rate (1 to 5 stars);
 - open the route in Google Maps, Waze or the phone's default maps app;
 - report content that breaks the rules.
 
@@ -39,6 +39,7 @@ Houses from the other season stay stored and come back when the season switches 
 - **Honeypot** field in every form.
 - **Spam filter**: no links, emails, phone numbers (also spaced out), `@handles`, "ponto com" or ad words (Instagram, WhatsApp, promoção...) in names, titles, descriptions or comments; the same comment twice in 24 h is refused. Insults are held for review instead of refused, so the list is not easy to probe.
 - **Photos**: resized and re-encoded on the phone; the server accepts JPEG only, checks the structure and strips every metadata segment (EXIF/GPS, XMP, comments) before storing (`src/images.ts`). Served with `nosniff` and a sandbox CSP.
+- **Videos**: recorded in the site's camera (`public/js/camera.js`), at most 5 seconds and without sound. A Worker cannot re-encode video, so the server (`src/video.ts`) accepts only MP4 or WebM up to 6 MB, refuses MP4 files whose header says they last more than 5 seconds, and refuses files with location or XMP metadata. The thumbnail is the first frame, as a cleaned JPEG. Clips are served with range requests, which phones need to play them.
 - **Blocked networks**: a moderator can block the network behind any house, photo or comment, and optionally hide everything it published. Blocked networks cannot publish, rate or report.
 - **Reports**: 3 reports (configurable) from different networks hide a photo or comment until a moderator reviews it at `/admin`; a whole house needs 2 more. Once a moderator approves an item after reports, reports no longer hide it on their own; new reports show up again in the queue. Rejecting a report about the content itself (inappropriate, people, spam) is a strike against the reporting network: with 2 strikes in 30 days its reports still reach the queue but no longer hide anything. Owner removal requests go first in the queue.
 - **Held content**: in approval mode (a setting) new houses, photos and comments wait for a moderator; the photos of a held house are approved one by one. Surge protection turns approval on by itself for 6 hours when 40 or more different networks (configurable) publish in one hour.

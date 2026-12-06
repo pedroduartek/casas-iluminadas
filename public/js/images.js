@@ -56,7 +56,8 @@ export async function preparePhoto(file) {
 
 export function appendPhotos(form, photos) {
   photos.forEach((photo, i) => {
-    form.append(`photo${i}`, photo.full, `photo${i}.jpg`);
+    const name = photo.kind === 'video' ? `video${i}.${photo.mime === 'video/mp4' ? 'mp4' : 'webm'}` : `photo${i}.jpg`;
+    form.append(`photo${i}`, photo.full, name);
     form.append(`thumb${i}`, photo.thumb, `thumb${i}.jpg`);
   });
 }

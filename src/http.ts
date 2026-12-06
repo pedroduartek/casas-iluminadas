@@ -55,7 +55,8 @@ export async function readJson(req: Request): Promise<Record<string, unknown>> {
   return body as Record<string, unknown>;
 }
 
-export const MAX_MULTIPART_BYTES = 20 * 1024 * 1024;
+// Five short videos of up to 6 MB each, plus their thumbnails.
+export const MAX_MULTIPART_BYTES = 32 * 1024 * 1024;
 
 export async function readMultipart(req: Request): Promise<FormData> {
   const type = req.headers.get('Content-Type') ?? '';

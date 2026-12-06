@@ -92,6 +92,18 @@ async function photoThumb(id) {
   return img;
 }
 
+/** Clips are fetched with the admin key, so they open from a local copy. */
+async function openVideo(id) {
+  try {
+    const res = await call(`/api/admin/photos/${id}.jpg`);
+    const url = URL.createObjectURL(await res.blob());
+    blobUrls.push(url);
+    window.open(url, '_blank', 'noopener');
+  } catch {
+    alert('Não foi possível abrir o vídeo.');
+  }
+}
+
 function reasons(item) {
   if (!item.reasons) return '';
   const counts = {};
@@ -409,7 +421,19 @@ async function renderReports(isCurrent) {
   if (!isCurrent()) return;
   const photos = await Promise.all(
     data.photos.map(async (p) =>
-      h('div', { class: 'admin-item' }, await photoThumb(p.id), h('div', { class: 'admin-item-body' }, h('strong', { text: p.title }), meta(p), moderationActions('photo', p, render))),
+      h(
+        'div',
+        { class: 'admin-item' },
+        await photoThumb(p.id),
+        h(
+          'div',
+          { class: 'admin-item-body' },
+          h('strong', { text: p.kind === 'video' ? `Vídeo · ${p.title}` : p.title }),
+          meta(p),
+          p.kind === 'video' ? button('Ver vídeo', () => openVideo(p.id)) : null,
+          moderationActions('photo', p, render),
+        ),
+      ),
     ),
   );
   if (!isCurrent()) return;

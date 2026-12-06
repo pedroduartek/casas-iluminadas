@@ -1,9 +1,10 @@
 // Shared write actions: report dialog, photo picking, navigation links.
 import { api } from './api.js';
+import { cameraAvailable, openCamera } from './camera.js';
 import { preparePhoto } from './images.js';
 import { getTurnstileToken } from './turnstile.js';
 import { textFor } from './season.js';
-import { h, openDialog, toast } from './ui.js';
+import { h, icon, openDialog, toast } from './ui.js';
 
 const reasons = (season) => [
   ['inappropriate', 'Conteúdo impróprio ou ofensivo'],
@@ -58,10 +59,32 @@ export async function reportDialog(type, id, season) {
 }
 
 export const RULES_TEXT =
-  'Confirmo que as fotos são minhas, mostram só a decoração exterior vista da rua, sem pessoas identificáveis nem matrículas, e que aceito as regras do site.';
+  'Confirmo que as fotos e vídeos são meus, mostram só a decoração exterior vista da rua, sem pessoas identificáveis nem matrículas, e que aceito as regras do site.';
 
-/** Lets the person pick photos and returns them already resized. */
-export function pickPhotos(max) {
+/** Camera (photos and short clips) or gallery (photos). Resolves with the items, photos already resized. */
+export async function pickMedia(max) {
+  if (!cameraAvailable()) return pickPhotos(max);
+  const choice = await openDialog((close) =>
+    h(
+      'div',
+      { class: 'dialog-body' },
+      h('h2', { text: 'Adicionar fotos ou vídeos' }),
+      h(
+        'div',
+        { class: 'button-column' },
+        h('button', { type: 'button', class: 'button primary', onclick: () => close('camera') }, icon('camera'), 'Tirar foto ou gravar vídeo'),
+        h('button', { type: 'button', class: 'button secondary', onclick: () => close('gallery') }, 'Escolher fotos da galeria'),
+        h('button', { type: 'button', class: 'link-button', text: 'Cancelar', onclick: () => close(null) }),
+      ),
+    ),
+  );
+  if (choice === 'camera') return openCamera(max);
+  if (choice === 'gallery') return pickPhotos(max);
+  return [];
+}
+
+/** Lets the person pick photos from the gallery and returns them already resized. */
+function pickPhotos(max) {
   return new Promise((resolve) => {
     // Kept in the document while open: iOS Safari ignores clicks on detached file inputs.
     const input = h('input', { type: 'file', accept: 'image/*', multiple: max > 1, class: 'sr-only', tabindex: '-1' });
@@ -74,7 +97,7 @@ export function pickPhotos(max) {
       const photos = [];
       for (const file of files) {
         try {
-          photos.push(await preparePhoto(file));
+          photos.push({ kind: 'photo', ...(await preparePhoto(file)) });
         } catch (err) {
           toast(err.message, 'error');
         }

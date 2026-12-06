@@ -47,6 +47,9 @@ export const api = {
   report: (data) => postJson('/api/reports', data),
 };
 
-export function photoUrl(id, thumb = false) {
-  return `/photos/${encodeURIComponent(id)}${thumb ? '-t' : ''}.jpg`;
+const EXTENSION = { 'image/jpeg': '.jpg', 'video/mp4': '.mp4', 'video/webm': '.webm' };
+
+/** The thumbnail (always a JPEG) or the full photo or clip. */
+export function photoUrl(id, thumb = false, mime = 'image/jpeg') {
+  return `/photos/${encodeURIComponent(id)}${thumb ? '-t.jpg' : EXTENSION[mime] ?? '.jpg'}`;
 }

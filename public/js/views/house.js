@@ -1,4 +1,4 @@
-import { navigationLinks, pickPhotos, reportDialog, RULES_TEXT, shareHouse } from '../actions.js';
+import { navigationLinks, pickMedia, reportDialog, RULES_TEXT, shareHouse } from '../actions.js';
 import { api, photoUrl } from '../api.js';
 import { appendPhotos } from '../images.js';
 import { focusHouse, upsertHouse } from '../map.js';
@@ -75,7 +75,7 @@ export async function renderHouse(panel, id, { close, reload, keepView = false, 
       'div',
       { class: 'button-row wrap' },
       h('button', { type: 'button', class: 'button secondary', onclick: () => shareHouse(house) }, icon('share'), 'Partilhar'),
-      house.inSeason ? h('button', { type: 'button', class: 'button secondary', onclick: () => addPhotosFlow(house, reload) }, icon('camera'), 'Adicionar fotos') : null,
+      house.inSeason ? h('button', { type: 'button', class: 'button secondary', onclick: () => addPhotosFlow(house, reload) }, icon('camera'), 'Adicionar fotos ou vídeos') : null,
     ),
     house.description ? h('p', { class: 'description', text: house.description }) : null,
     house.inSeason ? ratingBlock(house, reload) : h('p', { class: 'notice', text: 'Esta casa não está no mapa neste momento, por isso não recebe fotos, avaliações nem comentários.' }),
@@ -107,9 +107,9 @@ function gallery(photos, house, reload) {
         'button',
         {
           type: 'button',
-          class: 'gallery-item',
+          class: `gallery-item${photo.kind === 'video' ? ' video' : ''}`,
           role: 'listitem',
-          'aria-label': `Abrir foto ${index + 1} de ${photos.length}`,
+          'aria-label': `Abrir ${photo.kind === 'video' ? 'vídeo' : 'foto'} ${index + 1} de ${photos.length}`,
           onclick: () => openViewer(photos, index, house, reload),
         },
         h('img', {
@@ -134,7 +134,18 @@ function openViewer(photos, start, house, reload) {
       h(
         'figure',
         { class: 'viewer-slide', 'data-index': index },
-        h('img', { src: photoUrl(photo.id), alt: `Foto ${index + 1} de ${house.title}`, loading: 'lazy', decoding: 'async' }),
+        photo.kind === 'video'
+          ? h('video', {
+              src: photoUrl(photo.id, false, photo.mime),
+              poster: photoUrl(photo.id, true),
+              controls: true,
+              playsinline: true,
+              muted: true,
+              loop: true,
+              preload: 'none',
+              'aria-label': `Vídeo ${index + 1} de ${house.title}`,
+            })
+          : h('img', { src: photoUrl(photo.id), alt: `Foto ${index + 1} de ${house.title}`, loading: 'lazy', decoding: 'async' }),
         h(
           'figcaption',
           {},
@@ -143,13 +154,13 @@ function openViewer(photos, start, house, reload) {
             type: 'button',
             class: 'link-button light',
             onclick: () => reportDialog('photo', photo.id, house.season).then((ok) => ok && (dismissViewer(), reload())),
-          }, icon('flag'), 'Denunciar foto'),
+          }, icon('flag'), photo.kind === 'video' ? 'Denunciar vídeo' : 'Denunciar foto'),
         ),
       ),
     ),
   );
   fill(viewer,
-    h('button', { type: 'button', class: 'icon-button viewer-close', 'aria-label': 'Fechar fotos', onclick: dismissViewer }, icon('close')),
+    h('button', { type: 'button', class: 'icon-button viewer-close', 'aria-label': 'Fechar', onclick: dismissViewer }, icon('close')),
     track,
   );
   viewer.hidden = false;
@@ -291,15 +302,15 @@ function commentsBlock(house, comments, reload) {
 }
 
 async function addPhotosFlow(house, reload) {
-  const photos = await pickPhotos(5);
+  const photos = await pickMedia(5);
   if (photos.length === 0) return;
   const ok = await confirmDialog({
-    title: photos.length === 1 ? 'Publicar 1 foto?' : `Publicar ${photos.length} fotos?`,
+    title: photos.length === 1 ? 'Publicar?' : `Publicar estes ${photos.length}?`,
     message: RULES_TEXT,
     confirmLabel: 'Aceito e publico',
   });
   if (!ok) return;
-  toast('A enviar fotos…');
+  toast('A enviar…');
   try {
     const turnstileToken = await getTurnstileToken('add_photos');
     const form = new FormData();
@@ -307,7 +318,7 @@ async function addPhotosFlow(house, reload) {
     form.append('turnstileToken', turnstileToken);
     appendPhotos(form, photos);
     const result = await api.addPhotos(house.id, form);
-    toast(result.pending ? 'Obrigado! Fica visível depois de revisto pela moderação.' : 'Fotos publicadas. Obrigado!');
+    toast(result.pending ? 'Obrigado! Fica visível depois de revisto pela moderação.' : 'Publicado. Obrigado!');
     reload();
   } catch (err) {
     toast(err.message, 'error');

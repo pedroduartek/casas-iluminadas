@@ -116,7 +116,7 @@ export async function adminQueue(req: Request, env: Env): Promise<Response> {
          FROM houses t WHERE ${filter} ORDER BY owner_request DESC, t.created_at DESC LIMIT 100`,
     ),
     env.DB.prepare(
-      `SELECT t.id, t.house_id, h.title, h.season, t.status, t.approved, t.report_count, t.created_at, ${extra('photo')}
+      `SELECT t.id, t.house_id, h.title, h.season, t.kind, t.status, t.approved, t.report_count, t.created_at, ${extra('photo')}
          FROM photos t JOIN houses h ON h.id = t.house_id WHERE ${filter} ORDER BY owner_request DESC, t.created_at DESC LIMIT 100`,
     ),
     env.DB.prepare(
@@ -130,15 +130,15 @@ export async function adminQueue(req: Request, env: Env): Promise<Response> {
 
 export async function adminPhoto(env: Env, photoId: string, thumb: boolean): Promise<Response> {
   if (!ID_PATTERN.test(photoId)) throw new HttpError(404, 'not_found', 'Não encontrado.');
-  const row = await env.DB.prepare(`SELECT house_id FROM photos WHERE id = ?1 AND status != 'deleted'`)
+  const row = await env.DB.prepare(`SELECT house_id, mime FROM photos WHERE id = ?1 AND status != 'deleted'`)
     .bind(photoId)
-    .first<{ house_id: string }>();
+    .first<{ house_id: string; mime: string }>();
   if (!row) throw new HttpError(404, 'not_found', 'Não encontrado.');
   const object = await env.PHOTOS.get(photoKey(row.house_id, photoId, thumb));
   if (!object) throw new HttpError(404, 'not_found', 'Não encontrado.');
   return new Response(object.body, {
     headers: {
-      'Content-Type': 'image/jpeg',
+      'Content-Type': thumb ? 'image/jpeg' : row.mime,
       'Cache-Control': 'private, no-store',
       'X-Content-Type-Options': 'nosniff',
       'Content-Security-Policy': "default-src 'none'; sandbox",
