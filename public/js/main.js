@@ -114,8 +114,6 @@ window.addEventListener('app:navigate', (event) => {
 });
 
 document.getElementById('locate-button').addEventListener('click', () => {
-  // The location is shown on the map, so leave the front page first.
-  if (document.body.dataset.view === 'home') navigate('/mapa');
   locate();
 });
 

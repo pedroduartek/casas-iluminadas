@@ -1756,6 +1756,37 @@ html[data-season='halloween'] .home-section h2::after {
   font-weight: 700;
 }
 
+/* ---------- floating locate button over the map ---------- */
+
+.map-fab {
+  position: fixed;
+  z-index: 850;
+  top: calc(var(--topbar) + var(--safe-top) + 34px);
+  right: 12px;
+  width: 48px;
+  height: 48px;
+  background: var(--surface);
+  color: var(--title);
+  border: 1px solid var(--ornament);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+}
+
+.map-fab:active {
+  background: var(--surface-2);
+}
+
+body[data-view='home'] .map-fab,
+body.picking .map-fab {
+  display: none;
+}
+
+@media (min-width: 760px) {
+  /* Beside the side panel, not under it. */
+  body[data-view='panel'] .map-fab {
+    right: calc(16px + 420px + 12px);
+  }
+}
+
 /* ---------- string lights under the top bar ---------- */
 
 .topbar::after,
