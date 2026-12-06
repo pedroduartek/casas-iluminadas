@@ -21,7 +21,12 @@
   --nav: 64px;
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
-  color-scheme: dark;
+  color-scheme: dark only;
+}
+
+/* The site is dark already: a dark-scheme rule tells Samsung Internet not to recolor it. */
+@media (prefers-color-scheme: dark) {
+  :root { color-scheme: dark only; }
 }
 
 /* ---------- fonts (self-hosted, OFL; licenses in /fonts) ---------- */
