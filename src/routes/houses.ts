@@ -81,7 +81,7 @@ export async function requireActiveHouse(env: Env, houseId: string): Promise<voi
   ]);
   if (!house) throw new HttpError(404, 'not_found', 'Esta casa não existe ou foi removida.');
   if (house.season !== settings.season) {
-    throw new HttpError(409, 'out_of_season', 'Esta casa é de outra época e não aceita alterações agora.');
+    throw new HttpError(409, 'out_of_season', 'Esta casa não está no mapa neste momento e não aceita alterações.');
   }
 }
 

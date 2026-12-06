@@ -1,4 +1,4 @@
-import { BRAND, seasonText } from '../season.js';
+import { seasonText } from '../season.js';
 import { fill, h, icon } from '../ui.js';
 
 export function renderAbout(panel, { close, config }) {
@@ -9,8 +9,7 @@ export function renderAbout(panel, { close, config }) {
     h(
       'article',
       { class: 'prose' },
-      h('p', { text: `O ${BRAND} é um ${t.intro}. Não precisas de conta: abre o mapa, escolhe uma casa e vai lá com o Google Maps, o Waze ou a app de mapas do teu telemóvel.` }),
-      h('p', { text: 'O site muda com a época: no Natal mostra as casas de Natal e no Halloween as casas de Halloween. As casas de cada época voltam a aparecer no ano seguinte.' }),
+      h('p', { text: `${t.brand} é o ${t.intro}. Não precisas de conta: abre o mapa, escolhe uma casa e vai lá com o Google Maps, o Waze ou a app de mapas do teu telemóvel.` }),
 
       h('h2', { text: 'Regras' }),
       h(

@@ -1,22 +1,24 @@
 // Texts and looks that change with the active season. The server decides the season.
 import { storageSet } from './ui.js';
 
-export const BRAND = 'Casas Iluminadas';
-
 const SEASONS = {
   christmas: {
+    brand: 'Casas de Natal',
+    icon: '/icons/icon-christmas.svg',
     name: 'Natal',
     decorations: 'decorações de Natal',
-    tagline: 'o mapa das casas mais iluminadas no Natal',
+    tagline: 'o mapa das casas mais iluminadas',
     titlePlaceholder: 'Ex.: A casa das renas',
     descriptionPlaceholder: 'Horário das luzes, o que tem de especial… (opcional)',
     intro: 'mapa feito por todos com as casas mais bem decoradas no Natal',
     themeColor: '#0b1020',
   },
   halloween: {
+    brand: 'Casas Assombradas',
+    icon: '/icons/icon-halloween.svg',
     name: 'Halloween',
     decorations: 'decorações de Halloween',
-    tagline: 'o mapa das casas mais assustadoras no Halloween',
+    tagline: 'o mapa das casas mais assustadoras',
     titlePlaceholder: 'Ex.: A casa das abóboras',
     descriptionPlaceholder: 'Horário, se dão doces, o que tem de especial… (opcional)',
     intro: 'mapa feito por todos com as casas mais bem decoradas no Halloween',
@@ -47,12 +49,15 @@ export function applySeason(name) {
   const t = SEASONS[next];
   document.documentElement.dataset.season = next;
   document.querySelector('meta[name="theme-color"]')?.setAttribute('content', t.themeColor);
-  const subtitle = document.getElementById('brand-season');
-  if (subtitle) subtitle.textContent = t.name;
+  // Each season is its own site to the visitor: name and icon change with it.
+  document.querySelectorAll('.brand-name').forEach((el) => (el.textContent = t.brand));
+  document.querySelectorAll('.brand-icon').forEach((el) => el.setAttribute('src', t.icon));
+  document.querySelector('link[rel="icon"]')?.setAttribute('href', t.icon);
   document.getElementById('map')?.setAttribute('aria-label', `Mapa das casas com ${t.decorations}`);
   return changed;
 }
 
 export function pageTitle(page) {
-  return page ? `${page} · ${BRAND}` : `${BRAND}: ${seasonText().tagline}`;
+  const t = seasonText();
+  return page ? `${page} · ${t.brand}` : `${t.brand}: ${t.tagline}`;
 }

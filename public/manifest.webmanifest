@@ -1,7 +1,7 @@
 {
   "name": "Casas Iluminadas",
   "short_name": "Casas Iluminadas",
-  "description": "O mapa colaborativo das casas decoradas para o Natal e o Halloween.",
+  "description": "O mapa colaborativo das casas mais bem decoradas.",
   "lang": "pt-PT",
   "start_url": "/",
   "scope": "/",

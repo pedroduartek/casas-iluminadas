@@ -1,5 +1,4 @@
 import { navigationLinks, pickPhotos, reportDialog, RULES_TEXT, shareHouse } from '../actions.js';
-import { textFor } from '../season.js';
 import { api, photoUrl } from '../api.js';
 import { appendPhotos } from '../images.js';
 import { focusHouse, upsertHouse } from '../map.js';
@@ -79,7 +78,7 @@ export async function renderHouse(panel, id, { close, reload, keepView = false, 
       house.inSeason ? h('button', { type: 'button', class: 'button secondary', onclick: () => addPhotosFlow(house, reload) }, icon('camera'), 'Adicionar fotos') : null,
     ),
     house.description ? h('p', { class: 'description', text: house.description }) : null,
-    house.inSeason ? ratingBlock(house, reload) : h('p', { class: 'notice', text: `Esta casa é de ${textFor(house.season).name}. Volta a receber fotos, avaliações e comentários quando for outra vez ${textFor(house.season).name}.` }),
+    house.inSeason ? ratingBlock(house, reload) : h('p', { class: 'notice', text: 'Esta casa não está no mapa neste momento, por isso não recebe fotos, avaliações nem comentários.' }),
     commentsBlock(house, comments, reload),
     h(
       'p',
