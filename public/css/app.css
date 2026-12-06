@@ -100,8 +100,12 @@ a {
 .sr-only,
 .hp {
   position: absolute !important;
-  width: 1px;
-  height: 1px;
+  top: 0;
+  left: 0;
+  /* !important: form field rules (width: 100%) must not stretch the hidden honeypot. */
+  width: 1px !important;
+  height: 1px !important;
+  min-width: 0 !important;
   padding: 0;
   margin: -1px;
   overflow: hidden;
@@ -363,6 +367,8 @@ svg {
   /* Leaves a strip of map visible above the sheet, where the selected house is shown. */
   max-height: min(calc(100% - var(--topbar) - var(--safe-top) - var(--nav) - var(--safe-bottom) - 40px), 64vh);
   overflow-y: auto;
+  /* Never a sideways scroll: wide rows (the photo strip) scroll inside themselves. */
+  overflow-x: hidden;
   overscroll-behavior: contain;
   padding: 8px 16px 24px;
   background: var(--surface);
