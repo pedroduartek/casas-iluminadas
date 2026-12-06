@@ -1,4 +1,5 @@
 import type { Env } from '../env';
+import { addPhotoBytes, assertPhotoBudget } from '../budget';
 import { HttpError, json, readMultipart } from '../http';
 import { sanitizeJpeg, type CleanJpeg } from '../images';
 import { LIMITS, rateLimit } from '../ratelimit';
@@ -221,6 +222,11 @@ async function storePhotos(
   const now = nowSeconds();
   const statements: D1PreparedStatement[] = [];
   const keys: string[] = [];
+  if (photos.length === 0) return { statements, keys };
+  const bytes = photos.reduce((sum, p) => sum + p.full.data.length + p.thumb.data.length, 0);
+  // Checked before any write to R2, so the free tier is never exceeded.
+  await assertPhotoBudget(env, photos.length, bytes);
+  statements.push(addPhotoBytes(env, bytes));
   for (const photo of photos) {
     const photoId = newId();
     const fullKey = photoKey(houseId, photoId, false);

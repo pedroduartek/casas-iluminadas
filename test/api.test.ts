@@ -826,3 +826,52 @@ describe('abuse controls', () => {
     expect((await call('/api/houses', { form: houseForm(), envOverride: testSecret })).status).toBe(201);
   });
 });
+
+describe('free-tier budget', () => {
+  const auth = { Authorization: `Bearer ${ADMIN}` };
+  const counter = async () =>
+    Number((await testEnv.DB.prepare(`SELECT value FROM usage_counters WHERE name = 'photo_bytes'`).first<{ value: number }>())?.value);
+  afterEach(async () => {
+    await testEnv.DB.prepare(`UPDATE usage_counters SET value = (SELECT COALESCE(SUM(bytes + thumb_bytes), 0) FROM photos WHERE status != 'deleted') WHERE name = 'photo_bytes'`).run();
+    await testEnv.DB.prepare(`UPDATE photos SET created_at = created_at - 172800 WHERE creator_hash = 'budget-filler'`).run();
+  });
+
+  it('counts stored photo bytes and gives them back on delete', async () => {
+    const before = await counter();
+    const id = await createHouse({}, 2);
+    const added = await counter();
+    expect(added).toBeGreaterThan(before);
+    const del = await call('/api/admin/moderate', { headers: auth, json: { type: 'house', id, action: 'delete' } });
+    expect(del.status).toBe(200);
+    expect(await counter()).toBe(before);
+    const stats = (await (await call('/api/admin/stats', { headers: auth })).json()) as any;
+    expect(stats.budget).toMatchObject({ bytes: before, bytesLimit: 9_000_000_000, photosDailyLimit: 2000 });
+  });
+
+  it('refuses photos before writing them when storage is full, but still takes houses without photos', async () => {
+    await testEnv.DB.prepare(`UPDATE usage_counters SET value = 8999999999 WHERE name = 'photo_bytes'`).run();
+    const put = vi.spyOn(testEnv.PHOTOS, 'put');
+    const res = await call('/api/houses', { form: houseForm({}, 1) });
+    expect(res.status).toBe(503);
+    expect(((await res.json()) as any).error.code).toBe('photo_limit');
+    expect(put).not.toHaveBeenCalled();
+    expect((await call('/api/houses', { form: houseForm() })).status).toBe(201);
+  });
+
+  it('refuses photos once the daily limit is reached', async () => {
+    const id = await createHouse();
+    await testEnv.DB.prepare(
+      `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2000)
+       INSERT INTO photos (id, house_id, width, height, bytes, thumb_bytes, creator_hash, created_at, status, pending)
+       SELECT printf('budget%06d', i), ?1, 1, 1, 0, 0, 'budget-filler', unixepoch(), 'deleted', 0 FROM n`,
+    ).bind(id).run();
+    const form = new FormData();
+    form.set('consent', 'yes');
+    form.set('turnstileToken', 't');
+    form.set('photo0', new File([bytes(PHOTO_WITH_EXIF)], 'p.jpg', { type: 'image/jpeg' }));
+    form.set('thumb0', new File([bytes(THUMB)], 't.jpg', { type: 'image/jpeg' }));
+    const res = await call(`/api/houses/${id}/photos`, { form });
+    expect(res.status).toBe(503);
+    expect(((await res.json()) as any).error.code).toBe('photo_limit');
+  });
+});

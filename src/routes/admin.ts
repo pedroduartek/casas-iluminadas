@@ -1,4 +1,5 @@
 import type { Env } from '../env';
+import { photoBudget, releasePhotoBytes } from '../budget';
 import { HttpError, json, readJson } from '../http';
 import { LIMITS, rateLimit } from '../ratelimit';
 import { getSettings, isSeason, logAdmin, SEASONS, setSetting } from '../settings';
@@ -77,7 +78,12 @@ export async function adminStats(env: Env): Promise<Response> {
       ratings: Number(row.ratings ?? 0),
     };
   }
-  return json({ settings: await getSettings(env), seasons: bySeason, totals: totals?.results[0] ?? {} });
+  return json({
+    settings: await getSettings(env),
+    seasons: bySeason,
+    totals: totals?.results[0] ?? {},
+    budget: await photoBudget(env),
+  });
 }
 
 // ---------- reports queue ----------
@@ -187,6 +193,7 @@ export async function adminModerate(req: Request, env: Env): Promise<Response> {
           ? [{ id }]
           : [];
     keysToDelete = photoRows.flatMap((p) => [photoKey(houseId, p.id, false), photoKey(houseId, p.id, true)]);
+    if (type !== 'comment') statements.push(releasePhotoBytes(env, type === 'house' ? 'house_id = ?1' : 'id = ?1', id));
     statements.push(env.DB.prepare(`UPDATE ${table} SET status = 'deleted' WHERE id = ?1`).bind(id));
     if (type === 'house') {
       statements.push(

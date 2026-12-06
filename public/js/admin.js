@@ -286,7 +286,23 @@ async function renderOverview(isCurrent) {
     );
   };
   const surge = stats.settings.surgeUntil > Date.now() / 1000;
+  const b = stats.budget;
+  const gb = (bytes) => `${(bytes / 1e9).toLocaleString('pt-PT', { maximumFractionDigits: 2 })} GB`;
+  const storageFull = b.bytes >= b.bytesLimit * 0.9;
+  const dailyFull = b.photos24h >= b.photosDailyLimit * 0.9;
   fill(content,
+    storageFull || dailyFull
+      ? h(
+          'div',
+          { class: 'admin-alert' },
+          h('strong', { text: 'Perto do limite gratuito de fotos' }),
+          h('p', {
+            text: storageFull
+              ? 'O espaço das fotos está quase cheio. Ao chegar ao limite, o site deixa de aceitar fotos (nunca passa a pagar). Apaga fotos antigas para libertar espaço.'
+              : 'Muitas fotos nas últimas 24 horas. Ao chegar ao limite diário, o site deixa de aceitar fotos até ao dia seguinte.',
+          }),
+        )
+      : null,
     surge
       ? h(
           'div',
@@ -316,6 +332,13 @@ async function renderOverview(isCurrent) {
       tile('fotos', t.photos_24h),
       tile('comentários', t.comments_24h),
       tile('denúncias', t.reports_24h),
+    ),
+    h('h2', { class: 'admin-subtitle', text: 'Limites gratuitos' }),
+    h(
+      'div',
+      { class: 'admin-tiles' },
+      tile(`de ${gb(b.bytesLimit)} de fotos guardadas`, gb(b.bytes)),
+      tile(`de ${b.photosDailyLimit} fotos nas últimas 24 horas`, b.photos24h),
     ),
     h('h2', { class: 'admin-subtitle', text: 'Épocas' }),
     h('div', { class: 'admin-cards' }, Object.keys(SEASON_LABELS).map(seasonCard)),
