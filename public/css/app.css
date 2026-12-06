@@ -1531,6 +1531,23 @@ html[data-season='halloween'] .pin .pin-pumpkin {
   text-align: center;
 }
 
+/* ---------- top bar actions ---------- */
+
+.topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+#fullscreen-button .fullscreen-exit,
+#fullscreen-button.on .fullscreen-enter {
+  display: none;
+}
+
+#fullscreen-button.on .fullscreen-exit {
+  display: block;
+}
+
 /* ---------- string lights under the top bar ---------- */
 
 .topbar::after {
