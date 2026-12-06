@@ -11,7 +11,6 @@ const SEASONS = {
     titlePlaceholder: 'Ex.: A casa das renas',
     descriptionPlaceholder: 'Horário das luzes, o que tem de especial… (opcional)',
     intro: 'mapa feito por todos com as casas mais bem decoradas no Natal',
-    footer: 'Feito com carinho para o Natal.',
     themeColor: '#0b1020',
   },
   halloween: {
@@ -21,7 +20,6 @@ const SEASONS = {
     titlePlaceholder: 'Ex.: A casa das abóboras',
     descriptionPlaceholder: 'Horário, se dão doces, o que tem de especial… (opcional)',
     intro: 'mapa feito por todos com as casas mais bem decoradas no Halloween',
-    footer: 'Feito com carinho (e umas abóboras) para o Halloween.',
     themeColor: '#120b18',
   },
 };
