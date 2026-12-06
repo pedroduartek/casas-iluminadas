@@ -119,7 +119,7 @@ export function renderHome(panel, { config, isCurrent }) {
         ),
       ),
     ),
-    h('footer', { class: 'home-footer muted' }, 'by ', external('https://github.com/pedroduartek', 'pedroduartek')),
+    h('footer', { class: 'home-footer muted' }, 'Feito por ', external('https://github.com/pedroduartek', 'pedroduartek')),
   );
 
   fill(featuredSlot, featured(null));
