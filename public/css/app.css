@@ -1046,6 +1046,21 @@ textarea {
   cursor: pointer;
 }
 
+.chips.radius {
+  align-items: center;
+  margin-top: -4px;
+}
+
+.chips-label {
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.chips.radius .chip {
+  min-height: 32px;
+  padding: 0 11px;
+}
+
 .chip.on {
   background: var(--gold);
   border-color: var(--gold);
