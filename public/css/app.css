@@ -697,6 +697,7 @@ body.picking #map {
   padding: 0 16px 4px;
   overflow-x: auto;
   scroll-snap-type: x mandatory;
+  scroll-padding-left: 16px;
   scrollbar-width: none;
 }
 
@@ -712,6 +713,8 @@ body.picking #map {
   overflow: hidden;
   background: var(--surface-2);
   scroll-snap-align: start;
+  /* One photo per swipe, however hard the flick. */
+  scroll-snap-stop: always;
   cursor: zoom-in;
 }
 
@@ -757,6 +760,7 @@ body.picking #map {
   display: flex;
   flex-direction: column;
   scroll-snap-align: center;
+  scroll-snap-stop: always;
 }
 
 .viewer-slide img,
