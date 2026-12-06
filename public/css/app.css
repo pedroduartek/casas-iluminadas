@@ -1761,7 +1761,7 @@ html[data-season='halloween'] .home-section h2::after {
 .map-fab {
   position: fixed;
   z-index: 850;
-  top: calc(var(--topbar) + var(--safe-top) + 34px);
+  bottom: calc(var(--nav) + var(--safe-bottom) + 40px);
   right: 12px;
   width: 48px;
   height: 48px;
@@ -1778,6 +1778,13 @@ html[data-season='halloween'] .home-section h2::after {
 body[data-view='home'] .map-fab,
 body.picking .map-fab {
   display: none;
+}
+
+@media (max-width: 759px) {
+  /* On phones the open sheet covers the bottom of the map. */
+  body[data-view='panel'] .map-fab {
+    display: none;
+  }
 }
 
 @media (min-width: 760px) {
