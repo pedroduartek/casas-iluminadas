@@ -7,7 +7,7 @@ A mobile-first map of decorated houses, for Christmas and for Halloween. Anyone 
 - open the route in Google Maps, Waze or the phone's default maps app;
 - report content that breaks the rules.
 
-The UI is in Portuguese (pt-PT). It runs entirely on Cloudflare's free tier. Nothing is tied to one town: the map opens on Portugal or on the visitor's location.
+The UI is in Portuguese (pt-PT). It runs entirely on Cloudflare's free tier. The map asks for the visitor's location on load and centers on it; until then, or if refused, it shows Greater Lisbon (`DEFAULT_VIEW` in `public/js/map.js`).
 
 ## Seasons
 

@@ -1,7 +1,8 @@
 import { api } from './api.js';
-import { storageGet, storageSet, toast } from './ui.js';
+import { toast } from './ui.js';
 
-const PORTUGAL = { lat: 39.6, lng: -8.0, zoom: 7 };
+// Greater Lisbon, both banks of the Tagus: where the site opens until the visitor's location is known.
+const DEFAULT_VIEW = { lat: 38.68, lng: -9.15, zoom: 11 };
 const TILE_URL = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
 const ATTRIBUTION = '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>';
 
@@ -30,11 +31,9 @@ const pinIcon = (rated) =>
 
 export function initMap(openHouse) {
   onOpenHouse = openHouse;
-  const saved = storageGet('mapView', null);
-  const view = saved && Number.isFinite(saved.lat) ? saved : PORTUGAL;
   map = L.map('map', { zoomControl: false, attributionControl: true, worldCopyJump: true }).setView(
-    [view.lat, view.lng],
-    view.zoom,
+    [DEFAULT_VIEW.lat, DEFAULT_VIEW.lng],
+    DEFAULT_VIEW.zoom,
   );
   map.attributionControl.setPrefix(false);
   L.control.zoom({ position: 'topleft' }).addTo(map);
@@ -52,20 +51,11 @@ export function initMap(openHouse) {
   });
   map.addLayer(cluster);
 
-  map.on('moveend', () => {
-    const c = map.getCenter();
-    storageSet('mapView', { lat: c.lat, lng: c.lng, zoom: map.getZoom() });
-    scheduleLoad();
-  });
+  map.on('moveend', scheduleLoad);
   loadHouses();
 
-  // Center on the person only if they already allowed location before (no surprise prompt).
-  navigator.permissions
-    ?.query({ name: 'geolocation' })
-    .then((status) => {
-      if (status.state === 'granted') locate({ fly: !saved });
-    })
-    .catch(() => undefined);
+  // Ask for the location right away and center on it; if refused, the map stays on the default view.
+  locate({ quiet: true, zoom: 14 });
 }
 
 export function getMap() {
@@ -144,10 +134,10 @@ export function refreshHouses() {
   loadHouses();
 }
 
-export function locate({ fly = true, zoom = 15 } = {}) {
+export function locate({ fly = true, zoom = 15, quiet = false } = {}) {
   return new Promise((resolve) => {
     if (!('geolocation' in navigator)) {
-      toast('Este dispositivo não indica a localização.', 'error');
+      if (!quiet) toast('Este dispositivo não indica a localização.', 'error');
       resolve(null);
       return;
     }
@@ -169,7 +159,7 @@ export function locate({ fly = true, zoom = 15 } = {}) {
         resolve(here);
       },
       (err) => {
-        toast(
+        if (!quiet) toast(
           err.code === err.PERMISSION_DENIED
             ? 'Não deste autorização para usar a localização.'
             : 'Não foi possível obter a tua localização.',
