@@ -1,5 +1,5 @@
 import { api } from './api.js';
-import { toast } from './ui.js';
+import { h, openDialog, toast } from './ui.js';
 
 // Greater Lisbon, both banks of the Tagus: where the site opens until the visitor's location is known.
 const DEFAULT_VIEW = { lat: 38.68, lng: -9.15, zoom: 11 };
@@ -159,17 +159,56 @@ export function locate({ fly = true, zoom = 15, quiet = false } = {}) {
         resolve(here);
       },
       (err) => {
-        if (!quiet) toast(
-          err.code === err.PERMISSION_DENIED
-            ? 'Não deste autorização para usar a localização.'
-            : 'Não foi possível obter a tua localização.',
-          'error',
-        );
         resolve(null);
+        if (quiet) return;
+        if (err.code !== err.PERMISSION_DENIED) {
+          toast('Não foi possível obter a tua localização.', 'error');
+          return;
+        }
+        // A dismissed prompt comes back on the next tap, so say nothing. A blocked one never does:
+        // only the person can lift it, so explain how.
+        isLocationBlocked().then((blocked) => {
+          if (blocked) blockedLocationDialog();
+        });
       },
       { enableHighAccuracy: true, timeout: 12000, maximumAge: 60000 },
     );
   });
+}
+
+/** True when the browser will not ask again. Unknown (no Permissions API) counts as blocked. */
+async function isLocationBlocked() {
+  try {
+    const status = await navigator.permissions.query({ name: 'geolocation' });
+    return status.state === 'denied';
+  } catch {
+    return true;
+  }
+}
+
+function blockedLocationDialog() {
+  return openDialog((close) =>
+    h(
+      'div',
+      { class: 'dialog-body' },
+      h('h2', { text: 'A localização está bloqueada' }),
+      h('p', { text: 'O teu browser guardou que este site não pode usar a localização, por isso já não volta a perguntar. Para voltar a permitir:' }),
+      h(
+        'ul',
+        { class: 'dialog-steps' },
+        h('li', {}, h('strong', { text: 'Android: ' }), 'toca no ícone à esquerda do endereço, depois em Permissões e em Localização, e escolhe Permitir.'),
+        h('li', {}, h('strong', { text: 'iPhone: ' }), 'toca em “aA” na barra do endereço, depois em Definições do website, e põe a Localização em Permitir.'),
+        h('li', {}, h('strong', { text: 'Computador: ' }), 'clica no cadeado ao lado do endereço e ativa a Localização.'),
+      ),
+      h('p', { class: 'muted', text: 'Depois recarrega a página.' }),
+      h(
+        'div',
+        { class: 'button-column' },
+        h('button', { type: 'button', class: 'button primary', text: 'Recarregar a página', onclick: () => location.reload() }),
+        h('button', { type: 'button', class: 'link-button', text: 'Fechar', onclick: () => close(null) }),
+      ),
+    ),
+  );
 }
 
 /** Centers the house in the part of the map that the open panel does not cover. */

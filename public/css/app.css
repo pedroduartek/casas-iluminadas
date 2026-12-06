@@ -1044,6 +1044,16 @@ textarea {
   font-size: 1.15rem;
 }
 
+.dialog-steps {
+  margin: 0 0 12px;
+  padding-left: 20px;
+  line-height: 1.45;
+}
+
+.dialog-steps li + li {
+  margin-top: 8px;
+}
+
 .choices {
   margin: 12px 0;
   padding: 0;
