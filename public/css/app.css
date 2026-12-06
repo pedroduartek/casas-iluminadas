@@ -1796,11 +1796,46 @@ body.picking .map-fab {
 
 /* ---------- taller top bar with a glowing title, everywhere but the front page ---------- */
 
+/* Registered so the bar height, and everything placed from it, can animate between views. */
+@property --topbar {
+  syntax: '<length>';
+  inherits: true;
+  initial-value: 52px;
+}
+
+/* body.animated is set after the first view is drawn, so the first load does not animate. */
+body.animated {
+  transition: --topbar 0.35s ease;
+}
+
 body:not([data-view='home']) {
   --topbar: 66px;
 }
 
+.topbar-actions {
+  margin-left: auto;
+}
+
+/* The title slides from the left (front page) to the middle (everywhere else). */
+.brand {
+  position: absolute;
+  left: 14px;
+  top: calc(var(--safe-top) + var(--topbar) / 2);
+  transform: translate(0, -50%);
+}
+
+.animated .brand {
+  transition: left 0.35s ease, transform 0.35s ease, gap 0.35s ease;
+}
+
+.animated .brand-icon,
+.animated .brand-name {
+  transition: width 0.35s ease, height 0.35s ease, font-size 0.35s ease;
+}
+
 body:not([data-view='home']) .brand {
+  left: 50%;
+  transform: translate(-50%, -50%);
   gap: 12px;
 }
 
@@ -1811,6 +1846,7 @@ body:not([data-view='home']) .brand-icon {
 }
 
 body:not([data-view='home']) .brand-name {
+  white-space: nowrap;
   font-size: 1.7rem;
   font-weight: 800;
   letter-spacing: 0.2px;
@@ -1829,6 +1865,13 @@ body:not([data-view='home']) .brand-name {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  body.animated,
+  .animated .brand,
+  .animated .brand-icon,
+  .animated .brand-name {
+    transition: none;
+  }
+
   body:not([data-view='home']) .brand-name {
     animation: none;
   }

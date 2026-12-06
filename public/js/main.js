@@ -117,6 +117,11 @@ document.getElementById('locate-button').addEventListener('click', () => {
   locate();
 });
 
+// The top bar grows or shrinks between views; the map learns its final size once that ends.
+document.body.addEventListener('transitionend', (event) => {
+  if (event.target === document.body && event.propertyName === '--topbar') invalidateSize();
+});
+
 async function start() {
   applySeason(season());
   initFullscreen();
@@ -129,6 +134,8 @@ async function start() {
     route();
   });
   route();
+  // Animate view changes from now on, not the first draw.
+  requestAnimationFrame(() => requestAnimationFrame(() => document.body.classList.add('animated')));
   try {
     config = await api.config();
     setSiteKey(config.turnstileSiteKey);
