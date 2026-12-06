@@ -1398,22 +1398,6 @@ html[data-season='halloween'] .pin .pin-pumpkin {
   font-size: 1.2rem;
 }
 
-.home-subtitle {
-  margin: 16px 0 10px;
-  font-size: 1rem;
-  color: var(--muted);
-}
-
-.home-note {
-  margin: 0;
-  padding: 12px 14px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--surface);
-  color: var(--muted);
-  line-height: 1.5;
-}
-
 .feature-row {
   display: flex;
   gap: 12px;
@@ -1483,43 +1467,6 @@ html[data-season='halloween'] .pin .pin-pumpkin {
   font-size: 0.85rem;
 }
 
-.feature-card.skeleton {
-  height: 220px;
-  background: linear-gradient(90deg, var(--surface), var(--surface-2), var(--surface));
-  background-size: 200% 100%;
-  animation: skeleton 1.4s ease-in-out infinite;
-}
-
-@keyframes skeleton {
-  to {
-    background-position: -200% 0;
-  }
-}
-
-.home-empty {
-  padding: 24px 18px;
-  border: 1px dashed var(--line);
-  border-radius: 18px;
-  background: var(--surface);
-  text-align: center;
-}
-
-.home-empty-icon {
-  width: 48px;
-  height: 48px;
-  fill: var(--gold);
-}
-
-.home-empty h3 {
-  margin: 10px 0 6px;
-}
-
-.home-empty p {
-  margin: 0 0 16px;
-  color: var(--muted);
-  line-height: 1.5;
-}
-
 .home-steps {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
@@ -1582,12 +1529,6 @@ html[data-season='halloween'] .pin .pin-pumpkin {
 .home-footer {
   padding: 20px;
   text-align: center;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .feature-card.skeleton {
-    animation: none;
-  }
 }
 
 /* ---------- string lights under the top bar ---------- */

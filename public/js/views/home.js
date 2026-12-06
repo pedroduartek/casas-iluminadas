@@ -22,34 +22,17 @@ function houseCard(house) {
   );
 }
 
+// The best rated houses, or the newest while nobody has rated yet. Nothing while there are no houses.
 function featured(data) {
-  if (!data) return h('div', { class: 'feature-row loading', 'aria-hidden': 'true' }, [1, 2, 3].map(() => h('span', { class: 'feature-card skeleton' })));
-  if (data.total === 0) {
-    return h(
-      'div',
-      { class: 'home-empty' },
-      icon('house', 'icon home-empty-icon'),
-      h('h3', { text: 'O mapa ainda está à espera da primeira casa' }),
-      h('p', { text: 'Conheces uma casa com uma decoração de fazer parar o trânsito? Põe-na no mapa: demora um minuto e não precisas de conta.' }),
-      h('a', { href: '/nova', 'data-link': true, class: 'button primary' }, icon('camera'), 'Registar a primeira casa'),
-    );
-  }
-  if (data.topRated.length === 0) {
-    return h(
-      'div',
-      {},
-      h('p', { class: 'home-note', text: 'Ainda ninguém avaliou. Visita uma casa, vê as luzes e dá-lhe estrelas: as mais bem avaliadas aparecem aqui.' }),
-      h('h3', { class: 'home-subtitle', text: 'Acabadas de chegar' }),
-      h('div', { class: 'feature-row' }, data.recent.map(houseCard)),
-    );
-  }
-  return h('div', { class: 'feature-row' }, data.topRated.map(houseCard));
+  const [title, houses] = data.topRated.length ? ['As mais bem avaliadas', data.topRated] : ['Acabadas de chegar', data.recent];
+  if (!houses.length) return null;
+  return [h('h2', { text: title }), h('div', { class: 'feature-row' }, houses.map(houseCard))];
 }
 
 export function renderHome(panel, { config, isCurrent }) {
   const t = seasonText();
   const contact = config?.contactEmail;
-  const featuredSlot = h('div', { class: 'home-featured' });
+  const featuredSlot = h('section', { class: 'home-section', hidden: true });
   const countSlot = h('p', { class: 'home-count' });
 
   fill(panel,
@@ -67,7 +50,7 @@ export function renderHome(panel, { config, isCurrent }) {
         h('a', { href: '/nova', 'data-link': true, class: 'button secondary' }, icon('camera'), 'Registar uma casa'),
       ),
     ),
-    h('section', { class: 'home-section' }, h('h2', { text: 'As mais bem avaliadas' }), featuredSlot),
+    featuredSlot,
     h(
       'section',
       { class: 'home-section' },
@@ -122,16 +105,16 @@ export function renderHome(panel, { config, isCurrent }) {
     h('footer', { class: 'home-footer muted' }, 'Feito por ', external('https://github.com/pedroduartek', 'pedroduartek')),
   );
 
-  fill(featuredSlot, featured(null));
   api
     .featured()
     .then((data) => {
       if (!isCurrent()) return;
-      fill(featuredSlot, featured(data));
+      const content = featured(data);
+      if (content) {
+        fill(featuredSlot, ...content);
+        featuredSlot.hidden = false;
+      }
       if (data.total > 0) countSlot.textContent = data.total === 1 ? '1 casa no mapa' : `${data.total} casas no mapa`;
     })
-    .catch(() => {
-      if (!isCurrent()) return;
-      fill(featuredSlot, h('p', { class: 'home-note', text: 'Não foi possível carregar as casas. Abre o mapa para as veres.' }));
-    });
+    .catch(() => undefined);
 }
