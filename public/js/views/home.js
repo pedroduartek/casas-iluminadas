@@ -129,6 +129,7 @@ export function renderHome(panel, { config, isCurrent }) {
           h('li', { text: 'As fotos são reduzidas no teu telemóvel e o servidor apaga os metadados (como a localização GPS de onde a foto foi tirada) antes de as guardar. Os vídeos são gravados no site, sem som e sem localização.' }),
           h('li', { text: 'Para travar abusos guardamos apenas uma impressão cifrada e irreversível do endereço de rede de quem publica, nunca o endereço em si.' }),
           h('li', { text: 'A tua localização só é usada no teu telemóvel, para centrar o mapa e ordenar a lista. Nunca é guardada.' }),
+          h('li', {}, 'Contamos as visitas ao site com o ', external('https://www.cloudflare.com/web-analytics/', 'Cloudflare Web Analytics'), ', sem cookies e sem identificar quem visita.'),
           h('li', {}, 'A proteção contra robôs é feita pelo ', external('https://www.cloudflare.com/privacypolicy/', 'Cloudflare Turnstile'), ' e o mapa usa ', external('https://www.openstreetmap.org/copyright', 'OpenStreetMap'), '.'),
         ),
       ),
