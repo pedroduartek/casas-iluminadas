@@ -1992,6 +1992,40 @@ html[data-season='halloween'] .pin .sparkle {
   line-height: 1.4;
 }
 
+.home-levels-lead {
+  margin: 0 0 12px;
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+.level-row {
+  display: flex;
+  justify-content: space-around;
+  align-items: flex-end;
+  gap: 8px;
+  margin: 0 0 14px;
+  padding: 14px 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.level-demo {
+  margin: 0;
+  text-align: center;
+}
+
+.pin.level-demo svg {
+  width: 68px;
+  height: 68px;
+}
+
+.level-demo figcaption {
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
 .home-info details {
   border-bottom: 1px solid var(--line);
 }

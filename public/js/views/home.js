@@ -1,6 +1,7 @@
 // The front page: what the site is, the best rated houses, and the rules.
 import { api, photoUrl } from '../api.js';
-import { seasonText } from '../season.js';
+import { season, seasonText } from '../season.js';
+import { pumpkinSvg, treeSvg } from '../pins.js';
 import { fill, h, icon, starsRow } from '../ui.js';
 
 const external = (href, text) => h('a', { href, target: '_blank', rel: 'noopener noreferrer', text });
@@ -18,6 +19,35 @@ function houseCard(house) {
       h('strong', { text: house.title }),
       house.ratingCount ? starsRow(house.rating, house.ratingCount) : h('span', { class: 'muted', text: 'Ainda sem avaliações' }),
       house.address ? h('span', { class: 'muted feature-address', text: house.address }) : null,
+    ),
+  );
+}
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+/** A map pin drawn at a given decoration level, the same picture as on the map. */
+function levelPin(level) {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('viewBox', '-1 -2 26 26');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.innerHTML = season() === 'halloween' ? pumpkinSvg(level) : treeSvg(level);
+  return h('figure', { class: `pin pin-level-${level} level-demo` }, svg, h('figcaption', { text: `Nível ${level}` }));
+}
+
+// How a house's pin goes up a level. Same rules as decorationLevel in pins.js.
+function levelsSection(t) {
+  return h(
+    'section',
+    { class: 'home-section home-levels' },
+    h('h2', { text: t.levelsTitle }),
+    h('p', { class: 'home-levels-lead', text: t.levelsLead }),
+    h('div', { class: 'level-row' }, [1, 4, 7, 10].map(levelPin)),
+    h(
+      'ul',
+      { class: 'home-steps' },
+      h('li', {}, icon('star'), h('strong', { text: 'Avalia' }), h('span', { text: 'As estrelas são o que mais conta, e boas notas contam mais.' })),
+      h('li', {}, icon('comment'), h('strong', { text: 'Comenta' }), h('span', { text: 'Cada comentário ajuda a casa a subir.' })),
+      h('li', {}, icon('eye'), h('strong', { text: 'Visita e partilha' }), h('span', { text: 'Cada pessoa que abre a casa conta uma visita por dia.' })),
     ),
   );
 }
@@ -63,6 +93,7 @@ export function renderHome(panel, { config, isCurrent }) {
         h('li', {}, icon('star'), h('strong', { text: 'Partilha' }), h('span', { text: 'Tira fotos e vídeos, avalia e comenta.' })),
       ),
     ),
+    levelsSection(t),
     h(
       'section',
       { class: 'home-section home-info' },

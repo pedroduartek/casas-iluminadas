@@ -11,6 +11,8 @@ const SEASONS = {
     titlePlaceholder: 'Ex.: A casa das renas',
     descriptionPlaceholder: 'O que tem de especial… (opcional)',
     heroLead: 'Descobre as casas mais iluminadas perto de ti, vê as fotos e vai lá ver as luzes ao vivo.',
+    levelsTitle: 'Enfeita a árvore da tua casa favorita',
+    levelsLead: 'No mapa, cada casa é uma árvore de Natal. Quanto mais carinho recebe, mais enfeitada fica: são 10 níveis, da árvore simples à mais decorada do bairro, com luzes, neve e presentes.',
     themeColor: '#0b1020',
   },
   halloween: {
@@ -22,6 +24,8 @@ const SEASONS = {
     titlePlaceholder: 'Ex.: A casa das abóboras',
     descriptionPlaceholder: 'Se dão doces, o que tem de especial… (opcional)',
     heroLead: 'Descobre as casas mais assustadoras perto de ti, vê as fotos e vai lá, se tiveres coragem.',
+    levelsTitle: 'Assombra a abóbora da tua casa favorita',
+    levelsLead: 'No mapa, cada casa é uma abóbora. Quanto mais carinho recebe, mais assustadora fica: são 10 níveis, da abóbora simples à mais assombrada do bairro, com morcegos, fantasmas e chapéu de bruxa.',
     themeColor: '#120b18',
   },
 };
