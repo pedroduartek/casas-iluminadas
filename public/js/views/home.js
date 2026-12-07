@@ -47,7 +47,6 @@ function levelsSection(t) {
       { class: 'home-steps' },
       h('li', {}, icon('star'), h('strong', { text: 'Avalia' }), h('span', { text: 'As estrelas são o que mais conta, e boas notas contam mais.' })),
       h('li', {}, icon('comment'), h('strong', { text: 'Comenta' }), h('span', { text: 'Cada comentário ajuda a casa a subir.' })),
-      h('li', {}, icon('share'), h('strong', { text: 'Partilha' }), h('span', { text: 'Envia a casa a amigos e família para a irem ver.' })),
     ),
   );
 }
