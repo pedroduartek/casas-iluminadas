@@ -27,7 +27,8 @@ const PIN_SIZES = [36, 44, 52];
 const pinIcon = (rated, tier = 0) =>
   L.divIcon({
     className: `pin${rated ? ' pin-rated' : ''}${tier ? ` pin-tier-${tier}` : ''}`,
-    html: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a7 7 0 0 0-7 7c0 5.25 7 13 7 13s7-7.75 7-13a7 7 0 0 0-7-7Z"/><path class="pin-star" d="m12 5.6 1.1 2.3 2.5.3-1.8 1.7.5 2.5-2.3-1.2-2.3 1.2.5-2.5-1.8-1.7 2.5-.3Z"/><g class="pin-pumpkin"><rect x="11.4" y="5" width="1.2" height="1.8" rx=".5"/><ellipse cx="10.2" cy="9.3" rx="2.1" ry="2.6"/><ellipse cx="13.8" cy="9.3" rx="2.1" ry="2.6"/><ellipse cx="12" cy="9.3" rx="1.9" ry="2.8"/></g></svg>',
+    // Christmas: a decorated tree. Halloween: the classic pin with a pumpkin (CSS picks one by season).
+    html: '<svg viewBox="0 0 24 24" aria-hidden="true"><g class="pin-tree"><rect class="trunk" x="10.6" y="20" width="2.8" height="3.2" rx=".4"/><path class="leaves" d="M12 3.2 7 9.6h2.4l-3.8 5h2.6L4 20.4h16l-4.2-5.8h2.6l-3.8-5H17Z"/><circle class="ball" cx="10" cy="12.6" r=".9"/><circle class="ball gold" cx="14.3" cy="15.8" r=".9"/><circle class="ball" cx="9" cy="18" r=".9"/><circle class="ball gold" cx="12.6" cy="9.4" r=".8"/><circle class="ball" cx="15.6" cy="18.6" r=".8"/><path class="tree-star" d="m12 .6.75 1.55 1.7.2-1.25 1.15.35 1.7L12 4.35l-1.55.85.35-1.7-1.25-1.15 1.7-.2Z"/></g><g class="pin-classic"><path d="M12 2a7 7 0 0 0-7 7c0 5.25 7 13 7 13s7-7.75 7-13a7 7 0 0 0-7-7Z"/><g class="pin-pumpkin"><rect x="11.4" y="5" width="1.2" height="1.8" rx=".5"/><ellipse cx="10.2" cy="9.3" rx="2.1" ry="2.6"/><ellipse cx="13.8" cy="9.3" rx="2.1" ry="2.6"/><ellipse cx="12" cy="9.3" rx="1.9" ry="2.8"/></g></g></svg>',
     iconSize: [PIN_SIZES[tier], PIN_SIZES[tier]],
     iconAnchor: [PIN_SIZES[tier] / 2, PIN_SIZES[tier] - 2],
   });

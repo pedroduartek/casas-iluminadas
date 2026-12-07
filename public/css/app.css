@@ -275,9 +275,40 @@ svg {
   filter: drop-shadow(0 0 6px rgba(var(--glow-rgb), 0.85));
 }
 
-.pin .pin-star {
-  fill: var(--pin-mark);
+.pin .pin-classic {
+  display: none;
+}
+
+.pin .leaves {
+  fill: #1e8f4e;
+  stroke: #0a3b20;
+  stroke-width: 0.5;
+  stroke-linejoin: round;
+}
+
+.pin-rated .leaves {
+  fill: #27b062;
+}
+
+.pin .trunk {
+  fill: #7a4a1f;
+  stroke: #3b2208;
+  stroke-width: 0.4;
+}
+
+.pin .ball {
+  fill: #e8343b;
   stroke: none;
+}
+
+.pin .ball.gold,
+.pin .tree-star {
+  fill: var(--gold);
+}
+
+.pin .tree-star {
+  stroke: #6b4a00;
+  stroke-width: 0.3;
 }
 
 .pin .pin-pumpkin {
@@ -1396,8 +1427,12 @@ html[data-season='halloween'] .pin-rated svg {
   fill: #8a52c7;
 }
 
-html[data-season='halloween'] .pin .pin-star {
+html[data-season='halloween'] .pin .pin-tree {
   display: none;
+}
+
+html[data-season='halloween'] .pin .pin-classic {
+  display: inline;
 }
 
 html[data-season='halloween'] .pin .pin-pumpkin {
