@@ -126,6 +126,14 @@ Open `/admin` and enter `ADMIN_TOKEN`. Tabs:
 
 After 10 failed logins in an hour, that network is locked out of `/admin` until the hour ends (`LIMITS.adminFailure`).
 
+### Cloudflare Access (second factor)
+
+In production `/admin` and `/api/admin` sit behind a Cloudflare Access application (Zero Trust Free): the moderator signs in there first (a one-time code sent to an allowed email), then enters `ADMIN_TOKEN`. Access adds a signed token to every request and the Worker checks it itself (`src/access.ts`: signature against the team's keys, audience, issuer, expiry), so the admin API stays closed on addresses Access does not cover, such as workers.dev.
+
+- Set `ACCESS_TEAM_DOMAIN` (e.g. `name.cloudflareaccess.com`) and `ACCESS_AUD` (the application's Audience tag) in `wrangler.jsonc` `vars`. Neither is secret.
+- With both empty, Access is off (local development, `.dev.vars`). With only one set, admin stays closed.
+- In the Access application, cover `casasiluminadas.com/admin`, `casasiluminadas.com/api/admin` and the same paths on `www`, with an Allow policy for the moderators' emails.
+
 ## Map tiles
 
 The map uses the public OpenStreetMap tile servers, which allow moderate use with attribution under the [tile usage policy](https://operations.osmfoundation.org/policies/tiles/). For heavy traffic, switch `TILE_URL` in `public/js/map.js` to a commercial provider and add its host to `img-src` in `public/_headers`.

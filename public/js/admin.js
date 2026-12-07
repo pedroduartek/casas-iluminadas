@@ -47,7 +47,13 @@ async function call(path, options = {}) {
   const res = await fetch(path, {
     ...options,
     headers: { ...(options.headers ?? {}), Authorization: `Bearer ${token()}` },
+    redirect: 'manual',
   });
+  // The Cloudflare Access sign-in ran out: reloading shows its login page again.
+  if (res.type === 'opaqueredirect') {
+    location.reload();
+    throw new Error('A sessão terminou.');
+  }
   if (res.status === 401) {
     sessionStorage.removeItem(STORAGE_KEY);
     showLogin();

@@ -6,6 +6,10 @@ export interface Env {
   TURNSTILE_SECRET_KEY?: string;
   HASH_SALT?: string;
   ADMIN_TOKEN?: string;
+  /** Cloudflare Access team domain, e.g. name.cloudflareaccess.com. */
+  ACCESS_TEAM_DOMAIN?: string;
+  /** Audience (AUD) tag of the Access application in front of /admin. */
+  ACCESS_AUD?: string;
   ALLOWED_ORIGINS?: string;
   CONTACT_EMAIL?: string;
 }

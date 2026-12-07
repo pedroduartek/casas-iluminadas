@@ -1,4 +1,5 @@
 import type { Env } from '../env';
+import { verifyAccessJwt } from '../access';
 import { photoBudget, releasePhotoBytes } from '../budget';
 import { HttpError, json, readJson } from '../http';
 import { LIMITS, rateLimit } from '../ratelimit';
@@ -13,7 +14,11 @@ const MIN_TOKEN_LENGTH = 32;
 const HASH_PATTERN = /^[0-9a-f]{64}$/;
 const EMAIL_PATTERN = /^[^\s@<>"]+@[^\s@<>"]+\.[a-z]{2,}$/i;
 
-/** Admin is off unless a long ADMIN_TOKEN secret is set. Failed attempts are rate limited per network. */
+/**
+ * Admin is off unless a long ADMIN_TOKEN secret is set. When Cloudflare Access is configured
+ * (ACCESS_TEAM_DOMAIN and ACCESS_AUD), a valid Access sign-in is needed as well, so the token
+ * alone is never enough. Failed token attempts are rate limited per network.
+ */
 export async function requireAdmin(req: Request, env: Env): Promise<void> {
   const token = env.ADMIN_TOKEN;
   if (!token || token.length < MIN_TOKEN_LENGTH) throw new HttpError(404, 'not_found', 'Não encontrado.');
@@ -27,6 +32,12 @@ export async function requireAdmin(req: Request, env: Env): Promise<void> {
   if (failures && failures.count >= rule.limit) {
     throw new HttpError(429, 'rate_limited', 'Demasiadas tentativas. Tenta mais tarde.');
   }
+
+  const team = env.ACCESS_TEAM_DOMAIN?.trim() ?? '';
+  const audience = env.ACCESS_AUD?.trim() ?? '';
+  // Half a configuration keeps admin closed rather than open.
+  if (Boolean(team) !== Boolean(audience)) throw new HttpError(404, 'not_found', 'Não encontrado.');
+  if (team) await verifyAccessJwt(req.headers.get('Cf-Access-Jwt-Assertion') ?? '', team, audience);
 
   const header = req.headers.get('Authorization') ?? '';
   const given = header.startsWith('Bearer ') ? header.slice(7) : '';

@@ -1,6 +1,7 @@
 import { env } from 'cloudflare:test';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Env } from '../src/env';
+import { resetAccessKeys } from '../src/access';
 import { sanitizeJpeg } from '../src/images';
 import { networkOf } from '../src/util';
 import worker from '../src/index';
@@ -396,6 +397,70 @@ describe('reports and moderation', () => {
   it('turns admin off when the token is short', async () => {
     const res = await call('/api/admin/queue', { headers: { Authorization: 'Bearer short' }, envOverride: { ADMIN_TOKEN: 'short' } });
     expect(res.status).toBe(404);
+  });
+
+  describe('behind Cloudflare Access', () => {
+    const TEAM = 'luzes.cloudflareaccess.com';
+    const AUD = 'aud-tag-0123456789';
+    const access = { ACCESS_TEAM_DOMAIN: TEAM, ACCESS_AUD: AUD };
+    const b64url = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    const b64json = (value: unknown) => b64url(new TextEncoder().encode(JSON.stringify(value)));
+    const rsa = () =>
+      crypto.subtle.generateKey(
+        { name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' },
+        true,
+        ['sign', 'verify'],
+      ) as Promise<CryptoKeyPair>;
+    let keys: CryptoKeyPair;
+    let otherKeys: CryptoKeyPair;
+
+    const sign = async (claims: Record<string, unknown>, key = keys.privateKey) => {
+      const now = Math.floor(Date.now() / 1000);
+      const body = `${b64json({ alg: 'RS256', kid: 'k1' })}.${b64json({ aud: [AUD], iss: `https://${TEAM}`, exp: now + 600, iat: now, email: 'admin@example.com', ...claims })}`;
+      const signature = new Uint8Array(await crypto.subtle.sign('RSASSA-PKCS1-v1_5', key, new TextEncoder().encode(body)));
+      return `${body}.${b64url(signature)}`;
+    };
+    const asAdmin = (jwt?: string) => ({
+      headers: { Authorization: `Bearer ${ADMIN}`, ...(jwt ? { 'Cf-Access-Jwt-Assertion': jwt } : {}) },
+      envOverride: access,
+    });
+
+    beforeEach(async () => {
+      keys ??= await rsa();
+      otherKeys ??= await rsa();
+      resetAccessKeys();
+      const jwk = (await crypto.subtle.exportKey('jwk', keys.publicKey)) as JsonWebKey;
+      const realFetch = globalThis.fetch;
+      vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+        const url = input instanceof Request ? input.url : String(input);
+        if (url === `https://${TEAM}/cdn-cgi/access/certs`) return Response.json({ keys: [{ kid: 'k1', kty: 'RSA', n: jwk.n, e: jwk.e }] });
+        return realFetch(input, init);
+      });
+    });
+
+    it('needs the Access sign-in as well as the token', async () => {
+      expect((await call('/api/admin/queue', asAdmin())).status).toBe(403);
+      expect((await call('/api/admin/queue', asAdmin(await sign({})))).status).toBe(200);
+      expect((await call('/api/admin/queue', { headers: { 'Cf-Access-Jwt-Assertion': await sign({}) }, envOverride: access })).status).toBe(401);
+    });
+
+    it('refuses forged, expired or foreign Access tokens', async () => {
+      const now = Math.floor(Date.now() / 1000);
+      for (const jwt of [
+        await sign({}, otherKeys.privateKey),
+        await sign({ exp: now - 3600 }),
+        await sign({ aud: ['another-app'] }),
+        await sign({ iss: 'https://other.cloudflareaccess.com' }),
+        'not.a.jwt',
+      ]) {
+        expect((await call('/api/admin/queue', asAdmin(jwt))).status).toBe(403);
+      }
+    });
+
+    it('stays closed with half an Access configuration', async () => {
+      const res = await call('/api/admin/queue', { headers: { Authorization: `Bearer ${ADMIN}` }, envOverride: { ACCESS_TEAM_DOMAIN: TEAM } });
+      expect(res.status).toBe(404);
+    });
   });
 });
 
