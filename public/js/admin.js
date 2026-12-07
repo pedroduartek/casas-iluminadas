@@ -1,7 +1,6 @@
 // Admin board: overview, reports queue, houses, blocked networks and settings.
 import { confirmDialog, fill, formatDate, h, openDialog, toast } from './ui.js';
 
-const STORAGE_KEY = 'adminToken';
 const SEASON_LABELS = { christmas: 'Natal', halloween: 'Halloween' };
 const REASON_LABELS = {
   inappropriate: 'impróprio',
@@ -27,11 +26,7 @@ const ACTION_LABELS = {
   ratings_discard: 'Descartou avaliações retidas de',
 };
 
-const loginForm = document.getElementById('login');
-const tokenInput = document.getElementById('token');
-const board = document.getElementById('board');
 const content = document.getElementById('content');
-const logout = document.getElementById('logout');
 const seasonBadge = document.getElementById('admin-season');
 const blobUrls = [];
 let tab = 'overview';
@@ -39,25 +34,12 @@ let renderId = 0;
 
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
-function token() {
-  return sessionStorage.getItem(STORAGE_KEY) ?? '';
-}
-
 async function call(path, options = {}) {
-  const res = await fetch(path, {
-    ...options,
-    headers: { ...(options.headers ?? {}), Authorization: `Bearer ${token()}` },
-    redirect: 'manual',
-  });
+  const res = await fetch(path, { ...options, redirect: 'manual' });
   // The Cloudflare Access sign-in ran out: reloading shows its login page again.
   if (res.type === 'opaqueredirect') {
     location.reload();
     throw new Error('A sessão terminou.');
-  }
-  if (res.status === 401) {
-    sessionStorage.removeItem(STORAGE_KEY);
-    showLogin();
-    throw new Error('Chave inválida.');
   }
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
@@ -71,13 +53,6 @@ async function call(path, options = {}) {
 const getJson = async (path) => (await call(path)).json();
 const postJson = async (path, body) =>
   (await call(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).json();
-
-function showLogin() {
-  loginForm.hidden = false;
-  board.hidden = true;
-  logout.hidden = true;
-  seasonBadge.textContent = '';
-}
 
 function setSeasonBadge(season) {
   seasonBadge.textContent = `Época: ${SEASON_LABELS[season] ?? season}`;
@@ -711,7 +686,7 @@ async function render() {
   try {
     await TABS[tab](isCurrent);
   } catch (err) {
-    if (isCurrent() && token()) fill(content, h('p', { class: 'muted', text: err.message }));
+    if (isCurrent()) fill(content, h('p', { class: 'muted', text: err.message }));
   }
 }
 
@@ -722,24 +697,4 @@ for (const b of document.querySelectorAll('.admin-tab')) {
   });
 }
 
-loginForm.addEventListener('submit', async (event) => {
-  event.preventDefault();
-  sessionStorage.setItem(STORAGE_KEY, tokenInput.value.trim());
-  tokenInput.value = '';
-  await start();
-});
-
-logout.addEventListener('click', () => {
-  sessionStorage.removeItem(STORAGE_KEY);
-  showLogin();
-});
-
-async function start() {
-  if (!token()) return showLogin();
-  loginForm.hidden = true;
-  board.hidden = false;
-  logout.hidden = false;
-  await render();
-}
-
-start();
+render();

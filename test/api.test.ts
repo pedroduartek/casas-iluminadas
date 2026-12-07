@@ -1,15 +1,36 @@
 import { env } from 'cloudflare:test';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Env } from '../src/env';
-import { resetAccessKeys } from '../src/access';
 import { sanitizeJpeg } from '../src/images';
 import { networkOf } from '../src/util';
 import worker from '../src/index';
 import { HUGE_SIDE, PHOTO_WITH_EXIF, PNG, PROGRESSIVE_WITH_COMMENT, THUMB } from './fixtures';
 
 const ORIGIN = 'https://luzes.example';
-const ADMIN = 'test-admin-token-0123456789abcdefghij';
 const testEnv = env as unknown as Env;
+
+// Admin sits behind Cloudflare Access: tests sign their own Access tokens with a local key pair.
+const TEAM = 'luzes.cloudflareaccess.com';
+const AUD = 'aud-tag-0123456789';
+const b64url = (data: Uint8Array) => btoa(String.fromCharCode(...data)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const b64json = (value: unknown) => b64url(new TextEncoder().encode(JSON.stringify(value)));
+const rsa = () =>
+  crypto.subtle.generateKey(
+    { name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' },
+    true,
+    ['sign', 'verify'],
+  ) as Promise<CryptoKeyPair>;
+const accessKeys = await rsa();
+const otherKeys = await rsa();
+const accessJwk = (await crypto.subtle.exportKey('jwk', accessKeys.publicKey)) as JsonWebKey;
+
+async function signAccess(claims: Record<string, unknown> = {}, key = accessKeys.privateKey): Promise<string> {
+  const now = Math.floor(Date.now() / 1000);
+  const body = `${b64json({ alg: 'RS256', kid: 'k1' })}.${b64json({ aud: [AUD], iss: `https://${TEAM}`, exp: now + 3600, iat: now, email: 'admin@example.com', ...claims })}`;
+  const signature = new Uint8Array(await crypto.subtle.sign('RSASSA-PKCS1-v1_5', key, new TextEncoder().encode(body)));
+  return `${body}.${b64url(signature)}`;
+}
+const ADMIN_JWT = await signAccess();
 
 let ipCounter = 0;
 function newIp(): string {
@@ -35,6 +56,7 @@ beforeEach(() => {
       turnstileCalls++;
       return Response.json({ success: turnstileOk, ...(turnstileHost ? { hostname: turnstileHost } : {}) });
     }
+    if (url === `https://${TEAM}/cdn-cgi/access/certs`) return Response.json({ keys: [{ kid: 'k1', kty: 'RSA', n: accessJwk.n, e: accessJwk.e }] });
     throw new Error(`unexpected outbound fetch: ${url}`);
   });
 });
@@ -366,12 +388,12 @@ describe('reports and moderation', () => {
     expect((await call('/api/reports', { json: { type: 'house', id, reason: 'boring', turnstileToken: 't' } })).status).toBe(400);
   });
 
-  it('lets the admin restore and delete, and locks out guessing', async () => {
+  it('lets the admin restore and delete', async () => {
     const id = await createHouse({}, 1);
     const photoId = (await getHouse(id)).photos[0].id;
-    const auth = { Authorization: `Bearer ${ADMIN}` };
+    const auth = { 'Cf-Access-Jwt-Assertion': ADMIN_JWT };
 
-    expect((await call('/api/admin/queue')).status).toBe(401);
+    expect((await call('/api/admin/queue')).status).toBe(403);
 
     await call('/api/admin/moderate', { headers: auth, json: { type: 'photo', id: photoId, action: 'hide' } });
     expect((await call(`/photos/${photoId}.jpg`)).status).toBe(404);
@@ -387,83 +409,38 @@ describe('reports and moderation', () => {
     expect((await call(`/api/houses/${id}`)).status).toBe(404);
     expect(await testEnv.PHOTOS.get(`h/${id}/${photoId}.jpg`)).toBeNull();
 
-    const ip = newIp();
-    for (let i = 0; i < 10; i++) {
-      expect((await call('/api/admin/queue', { ip, headers: { Authorization: 'Bearer wrong' } })).status).toBe(401);
-    }
-    expect((await call('/api/admin/queue', { ip, headers: auth })).status).toBe(429);
-  });
-
-  it('turns admin off when the token is short', async () => {
-    const res = await call('/api/admin/queue', { headers: { Authorization: 'Bearer short' }, envOverride: { ADMIN_TOKEN: 'short' } });
-    expect(res.status).toBe(404);
   });
 
   describe('behind Cloudflare Access', () => {
-    const TEAM = 'luzes.cloudflareaccess.com';
-    const AUD = 'aud-tag-0123456789';
-    const access = { ACCESS_TEAM_DOMAIN: TEAM, ACCESS_AUD: AUD };
-    const b64url = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-    const b64json = (value: unknown) => b64url(new TextEncoder().encode(JSON.stringify(value)));
-    const rsa = () =>
-      crypto.subtle.generateKey(
-        { name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' },
-        true,
-        ['sign', 'verify'],
-      ) as Promise<CryptoKeyPair>;
-    let keys: CryptoKeyPair;
-    let otherKeys: CryptoKeyPair;
+    const asAdmin = (jwt: string) => ({ headers: { 'Cf-Access-Jwt-Assertion': jwt } });
 
-    const sign = async (claims: Record<string, unknown>, key = keys.privateKey) => {
-      const now = Math.floor(Date.now() / 1000);
-      const body = `${b64json({ alg: 'RS256', kid: 'k1' })}.${b64json({ aud: [AUD], iss: `https://${TEAM}`, exp: now + 600, iat: now, email: 'admin@example.com', ...claims })}`;
-      const signature = new Uint8Array(await crypto.subtle.sign('RSASSA-PKCS1-v1_5', key, new TextEncoder().encode(body)));
-      return `${body}.${b64url(signature)}`;
-    };
-    const asAdmin = (jwt?: string) => ({
-      headers: { Authorization: `Bearer ${ADMIN}`, ...(jwt ? { 'Cf-Access-Jwt-Assertion': jwt } : {}) },
-      envOverride: access,
-    });
-
-    beforeEach(async () => {
-      keys ??= await rsa();
-      otherKeys ??= await rsa();
-      resetAccessKeys();
-      const jwk = (await crypto.subtle.exportKey('jwk', keys.publicKey)) as JsonWebKey;
-      const realFetch = globalThis.fetch;
-      vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
-        const url = input instanceof Request ? input.url : String(input);
-        if (url === `https://${TEAM}/cdn-cgi/access/certs`) return Response.json({ keys: [{ kid: 'k1', kty: 'RSA', n: jwk.n, e: jwk.e }] });
-        return realFetch(input, init);
-      });
-    });
-
-    it('needs the Access sign-in as well as the token', async () => {
-      expect((await call('/api/admin/queue', asAdmin())).status).toBe(403);
-      expect((await call('/api/admin/queue', asAdmin(await sign({})))).status).toBe(200);
-      expect((await call('/api/admin/queue', { headers: { 'Cf-Access-Jwt-Assertion': await sign({}) }, envOverride: access })).status).toBe(401);
+    it('lets in only the listed emails', async () => {
+      expect((await call('/api/admin/queue', asAdmin(await signAccess({ email: 'ADMIN@example.com' })))).status).toBe(200);
+      expect((await call('/api/admin/queue', asAdmin(await signAccess({ email: 'someone@example.com' })))).status).toBe(403);
+      expect((await call('/api/admin/queue', { headers: { Authorization: 'Bearer anything' } })).status).toBe(403);
     });
 
     it('refuses forged, expired or foreign Access tokens', async () => {
       const now = Math.floor(Date.now() / 1000);
       for (const jwt of [
-        await sign({}, otherKeys.privateKey),
-        await sign({ exp: now - 3600 }),
-        await sign({ aud: ['another-app'] }),
-        await sign({ iss: 'https://other.cloudflareaccess.com' }),
+        await signAccess({}, otherKeys.privateKey),
+        await signAccess({ exp: now - 3600 }),
+        await signAccess({ aud: ['another-app'] }),
+        await signAccess({ iss: 'https://other.cloudflareaccess.com' }),
         'not.a.jwt',
       ]) {
         expect((await call('/api/admin/queue', asAdmin(jwt))).status).toBe(403);
       }
     });
 
-    it('stays closed with half an Access configuration', async () => {
-      const res = await call('/api/admin/queue', { headers: { Authorization: `Bearer ${ADMIN}` }, envOverride: { ACCESS_TEAM_DOMAIN: TEAM } });
-      expect(res.status).toBe(404);
+    it('stays closed when any part of the configuration is missing', async () => {
+      for (const missing of ['ACCESS_TEAM_DOMAIN', 'ACCESS_AUD', 'ADMIN_EMAILS'] as const) {
+        const res = await call('/api/admin/queue', { ...asAdmin(ADMIN_JWT), envOverride: { [missing]: '' } });
+        expect(res.status).toBe(404);
+      }
     });
   });
 });
-
 describe('sanitizeJpeg', () => {
   it('rejects truncated and non-JPEG data', () => {
     const photo = bytes(PHOTO_WITH_EXIF);
@@ -526,7 +503,7 @@ describe('review fixes', () => {
 
   it('never auto-hides an item a moderator approved', async () => {
     const id = await createHouse();
-    const auth = { Authorization: `Bearer ${ADMIN}` };
+    const auth = { 'Cf-Access-Jwt-Assertion': ADMIN_JWT };
     const reportIt = () => call('/api/reports', { json: { type: 'house', id, reason: 'spam', turnstileToken: 't' } });
     for (let i = 0; i < 5; i++) await reportIt();
     expect((await call(`/api/houses/${id}`)).status).toBe(404);
@@ -547,7 +524,7 @@ describe('review fixes', () => {
     for (const type of ['constructor', 'toString', '__proto__']) {
       expect((await call('/api/reports', { json: { type, id, reason: 'spam', turnstileToken: 't' } })).status).toBe(400);
     }
-    const auth = { Authorization: `Bearer ${ADMIN}` };
+    const auth = { 'Cf-Access-Jwt-Assertion': ADMIN_JWT };
     expect((await call('/api/admin/queue?view=constructor', { headers: auth })).status).toBe(400);
     expect((await call('/api/admin/moderate', { headers: auth, json: { type: 'constructor', id, action: 'hide' } })).status).toBe(400);
   });
@@ -587,7 +564,7 @@ describe('review fixes', () => {
 });
 
 describe('seasons and admin board', () => {
-  const auth = { Authorization: `Bearer ${ADMIN}` };
+  const auth = { 'Cf-Access-Jwt-Assertion': ADMIN_JWT };
   const setSeason = async (season: string) => {
     const res = await call('/api/admin/settings', { headers: auth, json: { season } });
     expect(res.status).toBe(200);
@@ -740,12 +717,12 @@ describe('seasons and admin board', () => {
     expect(stats.seasons.christmas.visible).toBeGreaterThan(0);
     expect(stats.seasons.halloween).toBeDefined();
     expect(stats.totals.houses_24h).toBeGreaterThan(0);
-    expect((await call('/api/admin/stats')).status).toBe(401);
+    expect((await call('/api/admin/stats')).status).toBe(403);
   });
 });
 
 describe('abuse controls', () => {
-  const auth = { Authorization: `Bearer ${ADMIN}` };
+  const auth = { 'Cf-Access-Jwt-Assertion': ADMIN_JWT };
   const settings = (json: Record<string, unknown>) => call('/api/admin/settings', { headers: auth, json });
   const comment = (houseId: string, body: string, ip?: string) =>
     call(`/api/houses/${houseId}/comments`, { ip, json: { body, turnstileToken: 't' } });
@@ -897,7 +874,7 @@ describe('abuse controls', () => {
 });
 
 describe('free-tier budget', () => {
-  const auth = { Authorization: `Bearer ${ADMIN}` };
+  const auth = { 'Cf-Access-Jwt-Assertion': ADMIN_JWT };
   const counter = async () =>
     Number((await testEnv.DB.prepare(`SELECT value FROM usage_counters WHERE name = 'photo_bytes'`).first<{ value: number }>())?.value);
   afterEach(async () => {

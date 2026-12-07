@@ -5,7 +5,8 @@ export interface Env {
   TURNSTILE_SITE_KEY: string;
   TURNSTILE_SECRET_KEY?: string;
   HASH_SALT?: string;
-  ADMIN_TOKEN?: string;
+  /** Comma-separated emails allowed into admin (after the Access sign-in). */
+  ADMIN_EMAILS?: string;
   /** Cloudflare Access team domain, e.g. name.cloudflareaccess.com. */
   ACCESS_TEAM_DOMAIN?: string;
   /** Audience (AUD) tag of the Access application in front of /admin. */

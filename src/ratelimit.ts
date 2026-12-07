@@ -58,5 +58,4 @@ export const LIMITS = {
     { limit: 15, windowSeconds: 3600 },
     { limit: 50, windowSeconds: 86400 },
   ],
-  adminFailure: [{ limit: 10, windowSeconds: 3600 }],
 } satisfies Record<string, Limit[]>;

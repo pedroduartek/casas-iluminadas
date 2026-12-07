@@ -15,19 +15,10 @@
     <header class="admin-head">
       <h1>Administração</h1>
       <span class="brand-season" id="admin-season"></span>
-      <button type="button" class="link-button" id="logout" hidden>Sair</button>
+      <a class="link-button" id="logout" href="/cdn-cgi/access/logout">Sair</a>
     </header>
 
-    <form id="login" class="admin-login">
-      <label class="field">
-        <span class="field-label">Chave de administração</span>
-        <input type="password" id="token" autocomplete="current-password" required minlength="32" />
-      </label>
-      <button type="submit" class="button primary">Entrar</button>
-      <p class="hint">A chave fica guardada só neste separador e desaparece ao fechá-lo.</p>
-    </form>
-
-    <main id="board" hidden>
+    <main id="board">
       <nav class="admin-tabs" aria-label="Secções">
         <button type="button" class="admin-tab" data-tab="overview">Resumo</button>
         <button type="button" class="admin-tab" data-tab="reports">Denúncias</button>

@@ -5,46 +5,30 @@ import { HttpError, json, readJson } from '../http';
 import { LIMITS, rateLimit } from '../ratelimit';
 import { getSettings, isSeason, logAdmin, SEASONS, setSetting } from '../settings';
 import { photoKey, refreshHouseStats } from '../stats';
-import { clientNetwork, constantTimeEqual, ID_PATTERN, nowSeconds, privateHash } from '../util';
+import { clientNetwork, ID_PATTERN, nowSeconds, privateHash } from '../util';
 import { cleanText, invalid, parseCoordinate, parseId } from '../validation';
 import { findNearbyHouse } from './houses';
 import { parseTargetType, TARGET_TABLE } from './interactions';
 
-const MIN_TOKEN_LENGTH = 32;
 const HASH_PATTERN = /^[0-9a-f]{64}$/;
 const EMAIL_PATTERN = /^[^\s@<>"]+@[^\s@<>"]+\.[a-z]{2,}$/i;
 
 /**
- * Admin is off unless a long ADMIN_TOKEN secret is set. When Cloudflare Access is configured
- * (ACCESS_TEAM_DOMAIN and ACCESS_AUD), a valid Access sign-in is needed as well, so the token
- * alone is never enough. Failed token attempts are rate limited per network.
+ * Admin sits behind Cloudflare Access. The Worker checks the Access token itself (so addresses
+ * Access does not cover, such as workers.dev, stay closed) and only lets in the emails listed in
+ * ADMIN_EMAILS, so a loose Access policy cannot open it either. Missing configuration keeps admin off.
  */
 export async function requireAdmin(req: Request, env: Env): Promise<void> {
-  const token = env.ADMIN_TOKEN;
-  if (!token || token.length < MIN_TOKEN_LENGTH) throw new HttpError(404, 'not_found', 'Não encontrado.');
-
-  const ipHash = await privateHash(env, 'ip', clientNetwork(req));
-  const rule = LIMITS.adminFailure[0]!;
-  const windowStart = Math.floor(nowSeconds() / rule.windowSeconds) * rule.windowSeconds;
-  const failures = await env.DB.prepare(`SELECT count FROM rate_limits WHERE key = ?1 AND window_start = ?2`)
-    .bind(`admin_fail:${rule.windowSeconds}:${ipHash}`, windowStart)
-    .first<{ count: number }>();
-  if (failures && failures.count >= rule.limit) {
-    throw new HttpError(429, 'rate_limited', 'Demasiadas tentativas. Tenta mais tarde.');
-  }
-
   const team = env.ACCESS_TEAM_DOMAIN?.trim() ?? '';
   const audience = env.ACCESS_AUD?.trim() ?? '';
-  // Half a configuration keeps admin closed rather than open.
-  if (Boolean(team) !== Boolean(audience)) throw new HttpError(404, 'not_found', 'Não encontrado.');
-  if (team) await verifyAccessJwt(req.headers.get('Cf-Access-Jwt-Assertion') ?? '', team, audience);
+  const allowed = (env.ADMIN_EMAILS ?? '')
+    .split(',')
+    .map((e) => e.trim().toLowerCase())
+    .filter(Boolean);
+  if (!team || !audience || allowed.length === 0) throw new HttpError(404, 'not_found', 'Não encontrado.');
 
-  const header = req.headers.get('Authorization') ?? '';
-  const given = header.startsWith('Bearer ') ? header.slice(7) : '';
-  if (!(await constantTimeEqual(given, token))) {
-    await rateLimit(env, 'admin_fail', ipHash, LIMITS.adminFailure);
-    throw new HttpError(401, 'unauthorized', 'Chave de administração inválida.');
-  }
+  const email = await verifyAccessJwt(req.headers.get('Cf-Access-Jwt-Assertion') ?? '', team, audience);
+  if (!allowed.includes(email.toLowerCase())) throw new HttpError(403, 'forbidden', 'Acesso negado.');
 }
 
 // ---------- overview ----------

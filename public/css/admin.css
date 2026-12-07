@@ -20,10 +20,6 @@ body.admin {
   font-size: 1.4rem;
 }
 
-.admin-login {
-  max-width: 420px;
-}
-
 input[type='password'],
 input[type='search'],
 input[type='email'],

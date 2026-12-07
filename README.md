@@ -81,7 +81,7 @@ npm run check   # typecheck + tests (run inside the Workers runtime)
    ```sh
    npx wrangler secret put TURNSTILE_SECRET_KEY   # Turnstile secret key
    npx wrangler secret put HASH_SALT              # random, 32+ chars
-   npx wrangler secret put ADMIN_TOKEN            # random, 32+ chars: the /admin password
+   npx wrangler secret put ADMIN_EMAILS           # comma-separated emails allowed into /admin
    ```
 
    Generate random values with `node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"`.
@@ -115,7 +115,7 @@ The worker accepts writes from its own origin automatically. List extra origins 
 
 ## Admin board
 
-Open `/admin` and enter `ADMIN_TOKEN`. Tabs:
+Open `/admin` and sign in with Cloudflare Access (below). Tabs:
 
 - **Overview**: items waiting for approval, held ratings, pending reports, hidden items, blocked networks, the last 24 hours, houses per season, the season switch, a surge alert with an off button, and a log of every admin action.
 - **Reports**: reported, waiting for approval, hidden and last 7 days. Actions: hide, approve or show (approves: reports no longer hide it on their own), delete (removes the photo files from R2 for good), block network, edit.
@@ -124,15 +124,13 @@ Open `/admin` and enter `ADMIN_TOKEN`. Tabs:
 - **Ratings**: houses whose ratings were held after a burst; accept or discard them.
 - **Settings**: active season, how many reports hide an item (1 to 50, default 3), contact email, publishing mode (immediate or with approval) and the surge limit.
 
-After 10 failed logins in an hour, that network is locked out of `/admin` until the hour ends (`LIMITS.adminFailure`).
+### Cloudflare Access sign-in
 
-### Cloudflare Access (second factor)
-
-In production `/admin` and `/api/admin` sit behind a Cloudflare Access application (Zero Trust Free): the moderator signs in there first (a one-time code sent to an allowed email), then enters `ADMIN_TOKEN`. Access adds a signed token to every request and the Worker checks it itself (`src/access.ts`: signature against the team's keys, audience, issuer, expiry), so the admin API stays closed on addresses Access does not cover, such as workers.dev.
+In production `/admin` and `/api/admin` sit behind a Cloudflare Access application (Zero Trust Free): the moderator signs in with a one-time code sent to their email. Access adds a signed token to every request and the Worker checks it itself (`src/access.ts`: signature against the team's keys, audience, issuer, expiry), so the admin API stays closed on addresses Access does not cover, such as workers.dev. It then lets in only the emails in the `ADMIN_EMAILS` secret, so a loose Access policy cannot open admin either.
 
 - Set `ACCESS_TEAM_DOMAIN` (e.g. `name.cloudflareaccess.com`) and `ACCESS_AUD` (the application's Audience tag) in `wrangler.jsonc` `vars`. Neither is secret.
-- With both empty, Access is off (local development, `.dev.vars`). With only one set, admin stays closed.
-- In the Access application, cover `casasiluminadas.com/admin`, `casasiluminadas.com/api/admin` and the same paths on `www`, with an Allow policy for the moderators' emails.
+- If `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD` or `ADMIN_EMAILS` is missing, admin is off (404). That includes local development, where there is no Access in front.
+- In the Access application, cover `casasiluminadas.com/admin`, `casasiluminadas.com/api/admin` and the same paths on `www`, with an Allow policy for the moderators' emails. `Sair` signs out of Access (`/cdn-cgi/access/logout`).
 
 ## Map tiles
 
