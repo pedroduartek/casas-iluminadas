@@ -4,6 +4,7 @@ import { api } from '../api.js';
 import { appendPhotos } from '../images.js';
 import { getMap, locate, refreshHouses } from '../map.js';
 import { getTurnstileToken } from '../turnstile.js';
+import { OFF_OPTIONS, ON_OPTIONS } from '../hours.js';
 import { fill, h, icon, openDialog, toast } from '../ui.js';
 
 const MIN_ZOOM = 16;
@@ -15,7 +16,7 @@ let draft = null;
 let closePicker = null;
 
 function freshDraft() {
-  return { location: null, title: '', description: '', photos: [], consent: false };
+  return { location: null, title: '', description: '', lightsOn: '', lightsOff: '', photos: [], consent: false };
 }
 
 export function renderAdd(panel, { navigate, close }) {
@@ -96,6 +97,10 @@ function renderForm(panel, _navigate, close) {
   const title = h('input', { type: 'text', name: 'title', required: true, minlength: 3, maxlength: 80, value: draft.title, placeholder: seasonText().titlePlaceholder });
   const description = h('textarea', { name: 'description', maxlength: 600, rows: 3, placeholder: seasonText().descriptionPlaceholder });
   description.value = draft.description;
+  const timeSelect = (name, options, value, label) =>
+    h('select', { name, 'aria-label': label }, options.map(([v, text]) => h('option', { value: v, text, selected: v === value })));
+  const lightsOn = timeSelect('lightsOn', ON_OPTIONS, draft.lightsOn, 'Ligam');
+  const lightsOff = timeSelect('lightsOff', OFF_OPTIONS, draft.lightsOff, 'Desligam');
   const honeypot = h('input', { type: 'text', name: 'website', tabindex: '-1', autocomplete: 'off', class: 'hp', 'aria-hidden': 'true' });
   const consent = h('input', { type: 'checkbox', name: 'consent', required: true, checked: draft.consent });
   const submit = h('button', { type: 'submit', class: 'button primary block-button', text: 'Publicar casa' });
@@ -104,6 +109,8 @@ function renderForm(panel, _navigate, close) {
   const sync = () => {
     draft.title = title.value;
     draft.description = description.value;
+    draft.lightsOn = lightsOn.value;
+    draft.lightsOff = lightsOff.value;
     draft.consent = consent.checked;
   };
 
@@ -176,6 +183,9 @@ function renderForm(panel, _navigate, close) {
     field('Nome *', title, 'Um nome simpático. Não escrevas o nome dos moradores.'),
     h('div', { class: 'field' }, h('span', { class: 'field-label', text: 'Local *' }), locationControl),
     field('Descrição', description),
+    h('div', { class: 'field' }, h('span', { class: 'field-label', text: 'Luzes ligadas' }),
+      h('div', { class: 'hours-row' }, h('label', { class: 'hours-part' }, h('span', { text: 'Ligam' }), lightsOn), h('label', { class: 'hours-part' }, h('span', { text: 'Desligam' }), lightsOff)),
+      h('span', { class: 'hint', text: 'Ajuda quem quer ir ver. Deixa “Não sei” se não tens a certeza.' })),
     h('div', { class: 'field' }, h('span', { class: 'field-label', text: `Fotos e vídeos (até ${MAX_PHOTOS})` }), photoGrid),
     honeypot,
     h('label', { class: 'consent' }, consent, h('span', { text: RULES_TEXT })),
@@ -210,6 +220,8 @@ function renderForm(panel, _navigate, close) {
       const data = new FormData();
       data.append('title', title.value);
       data.append('description', description.value);
+      data.append('lightsOn', lightsOn.value);
+      data.append('lightsOff', lightsOff.value);
       data.append('lat', String(draft.location.lat));
       data.append('lng', String(draft.location.lng));
       data.append('consent', 'yes');

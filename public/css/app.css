@@ -870,6 +870,7 @@ body.picking #map {
 }
 
 input[type='text'],
+select,
 textarea {
   width: 100%;
   padding: 12px;
@@ -883,6 +884,19 @@ textarea {
 
 textarea {
   resize: vertical;
+}
+
+.hours-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.hours-part > span {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--muted);
+  font-size: 0.9em;
 }
 
 .comment-form {

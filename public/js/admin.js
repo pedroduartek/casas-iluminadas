@@ -1,5 +1,6 @@
 // Admin board: overview, reports queue, houses, blocked networks and settings.
 import { confirmDialog, fill, formatDate, h, openDialog, toast } from './ui.js';
+import { OFF_OPTIONS, ON_OPTIONS } from './hours.js';
 
 const SEASON_LABELS = { christmas: 'Natal', halloween: 'Halloween' };
 const REASON_LABELS = {
@@ -185,6 +186,9 @@ async function editHouseDialog(house, refresh) {
     const title = h('input', { type: 'text', required: true, minlength: 3, maxlength: 80, value: house.title });
     const address = h('input', { type: 'text', maxlength: 140, value: house.address ?? '' });
     const description = h('textarea', { maxlength: 600, rows: 4 });
+    const timeSelect = (options, value) => h('select', {}, options.map(([v, text]) => h('option', { value: v, text, selected: v === (value ?? '') })));
+    const lightsOn = timeSelect(ON_OPTIONS, house.lights_on);
+    const lightsOff = timeSelect(OFF_OPTIONS, house.lights_off);
     description.value = house.description ?? '';
     const lat = h('input', { type: 'text', inputmode: 'decimal', required: true, value: String(house.lat) });
     const lng = h('input', { type: 'text', inputmode: 'decimal', required: true, value: String(house.lng) });
@@ -207,7 +211,9 @@ async function editHouseDialog(house, refresh) {
       h('h2', { text: 'Editar casa' }),
       field('Nome', title),
       field('Morada', address),
+      h('p', { class: 'hint', text: 'Vazia: preenchida com a rua e a localidade do ponto no mapa.' }),
       field('Descrição', description),
+      h('div', { class: 'admin-coords' }, field('Luzes ligam', lightsOn), field('Desligam', lightsOff)),
       h('div', { class: 'admin-coords' }, field('Latitude', lat), field('Longitude', lng)),
       h('p', { class: 'hint' }, mapLink),
       field('Época', season),
@@ -224,6 +230,8 @@ async function editHouseDialog(house, refresh) {
         title: title.value,
         address: address.value,
         description: description.value,
+        lightsOn: lightsOn.value,
+        lightsOff: lightsOff.value,
         lat: Number(lat.value.replace(',', '.')),
         lng: Number(lng.value.replace(',', '.')),
         season: season.value,

@@ -8,6 +8,8 @@ import { photoKey, refreshHouseStats } from '../stats';
 import { clientNetwork, ID_PATTERN, nowSeconds, privateHash } from '../util';
 import { cleanText, invalid, parseCoordinate, parseId } from '../validation';
 import { findNearbyHouse } from './houses';
+import { placeName } from '../geocode';
+import { parseLightsOff, parseLightsOn } from '../hours';
 import { parseTargetType, TARGET_TABLE } from './interactions';
 
 const HASH_PATTERN = /^[0-9a-f]{64}$/;
@@ -247,7 +249,7 @@ export async function adminHouses(req: Request, env: Env): Promise<Response> {
   const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
   const { results } = await env.DB.prepare(
     `SELECT id, title, description, address, lat, lng, season, status, approved, report_count, rating_sum, rating_count,
-            comment_count, photo_count, cover_photo_id, created_at, substr(creator_hash, 1, 8) AS network,
+            lights_on, lights_off, comment_count, photo_count, cover_photo_id, created_at, substr(creator_hash, 1, 8) AS network,
             EXISTS (SELECT 1 FROM blocked_networks b WHERE b.network_hash = houses.creator_hash) AS blocked
        FROM houses ${where}
       ORDER BY created_at DESC
@@ -266,6 +268,8 @@ export async function adminUpdateHouse(req: Request, env: Env, rawId: string): P
   const address = cleanText(body.address, { field: 'address', label: 'Morada', min: 0, max: 140 });
   const lat = parseCoordinate(body.lat, 'lat');
   const lng = parseCoordinate(body.lng, 'lng');
+  const lightsOn = parseLightsOn(body.lightsOn);
+  const lightsOff = parseLightsOff(body.lightsOff);
   if (!isSeason(body.season)) throw invalid('season', 'Época inválida.');
   const season = body.season;
   if (body.confirmNotDuplicate !== true) {
@@ -274,10 +278,12 @@ export async function adminUpdateHouse(req: Request, env: Env, rawId: string): P
   }
 
   const result = await env.DB.prepare(
-    `UPDATE houses SET title = ?2, description = ?3, address = ?4, lat = ?5, lng = ?6, season = ?7, updated_at = ?8
+    `UPDATE houses SET title = ?2, description = ?3, address = ?4, lat = ?5, lng = ?6, season = ?7, updated_at = ?8,
+                       lights_on = ?9, lights_off = ?10
       WHERE id = ?1 AND status != 'deleted'`,
   )
-    .bind(id, title, description, address, lat, lng, season, nowSeconds())
+    // An emptied address is filled again from the point on the map.
+    .bind(id, title, description, address || (await placeName(env, lat, lng)), lat, lng, season, nowSeconds(), lightsOn, lightsOff)
     .run();
   if ((result.meta.changes ?? 0) === 0) throw new HttpError(404, 'not_found', 'Não encontrado.');
   // An edit (for example fixing the location) settles the reports on the house.

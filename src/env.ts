@@ -13,4 +13,6 @@ export interface Env {
   ACCESS_AUD?: string;
   ALLOWED_ORIGINS?: string;
   CONTACT_EMAIL?: string;
+  /** Nominatim reverse endpoint for the street and locality of new houses; empty turns it off. */
+  GEOCODER_URL?: string;
 }

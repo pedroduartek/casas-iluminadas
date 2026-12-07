@@ -2,6 +2,7 @@
 // JavaScript, so the worker writes them into index.html for the front page and each house.
 import type { Env } from './env';
 import { getSettings, type Season } from './settings';
+import { lightsText } from './hours';
 
 const SITE_URL = 'https://casasiluminadas.com';
 
@@ -37,6 +38,8 @@ interface HouseRow {
   id: string;
   title: string;
   description: string | null;
+  lights_on: string | null;
+  lights_off: string | null;
   address: string | null;
   rating_sum: number;
   rating_count: number;
@@ -100,7 +103,7 @@ function homePreview(season: Season): Preview {
 async function housePreview(env: Env, id: string): Promise<Preview | null> {
   const [houses, photos] = await env.DB.batch([
     env.DB.prepare(
-      `SELECT id, title, description, address, rating_sum, rating_count, season
+      `SELECT id, title, description, address, rating_sum, rating_count, season, lights_on, lights_off
          FROM houses WHERE id = ?1 AND status = 'visible'`,
     ).bind(id),
     env.DB.prepare(
@@ -116,7 +119,7 @@ async function housePreview(env: Env, id: string): Promise<Preview | null> {
   const rating = house.rating_count
     ? `★ ${(house.rating_sum / house.rating_count).toFixed(1).replace('.', ',')} de 5 (${house.rating_count === 1 ? '1 avaliação' : `${house.rating_count} avaliações`})`
     : 'Ainda sem avaliações';
-  const parts = [rating, house.address, clip(house.description, 140), 'Vê as fotos e vai lá.'].filter(Boolean);
+  const parts = [rating, house.address, lightsText(house.lights_on, house.lights_off), clip(house.description, 140), 'Vê as fotos e vai lá.'].filter(Boolean);
 
   const preview: Preview = {
     title: `${house.title} · ${t.brand}`,

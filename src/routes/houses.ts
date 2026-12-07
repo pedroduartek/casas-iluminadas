@@ -7,6 +7,8 @@ import { assertNotBlocked, getSettings, type Season } from '../settings';
 import { photoKey, refreshHouseStats } from '../stats';
 import { mustHoldNewContent, needsReview } from '../abuse';
 import { verifyTurnstile } from '../turnstile';
+import { placeName } from '../geocode';
+import { parseLightsOff, parseLightsOn } from '../hours';
 import { checkVideo, looksLikeVideo, MAX_VIDEO_BYTES } from '../video';
 import { clientIp, clientNetwork, newId, nowSeconds, privateHash } from '../util';
 import {
@@ -59,6 +61,8 @@ interface HouseRow {
   cover_photo_id: string | null;
   created_at: number;
   season: Season;
+  lights_on: string | null;
+  lights_off: string | null;
 }
 
 // Ranking uses a Bayesian average: a few ratings say little, so they are pulled towards a neutral score.
@@ -172,7 +176,7 @@ export async function getHouse(env: Env, rawId: string): Promise<Response> {
   const id = parseId(rawId);
   const house = await env.DB.prepare(
     `SELECT id, title, description, address, lat, lng, rating_sum, rating_count, comment_count, photo_count,
-            cover_photo_id, created_at, season
+            cover_photo_id, created_at, season, lights_on, lights_off
        FROM houses WHERE id = ?1 AND status = 'visible'`,
   )
     .bind(id)
@@ -205,6 +209,8 @@ export async function getHouse(env: Env, rawId: string): Promise<Response> {
       photoCount: house.photo_count,
       createdAt: house.created_at,
       season: house.season,
+      lightsOn: house.lights_on,
+      lightsOff: house.lights_off,
       // Out-of-season houses can still be opened from an old link, but not changed.
       inSeason: house.season === season,
     },
@@ -224,6 +230,31 @@ interface PreparedPhoto {
   height: number;
   /** Always a JPEG; for a video, its first frame. */
   thumb: CleanJpeg;
+  /** SHA-256 of `data`, to spot the same file sent twice. */
+  hash: string;
+}
+
+async function contentHash(data: Uint8Array): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', data);
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/** Drops files sent twice in the same request. */
+function uniquePhotos(photos: PreparedPhoto[]): PreparedPhoto[] {
+  const seen = new Set<string>();
+  return photos.filter((p) => !seen.has(p.hash) && seen.add(p.hash));
+}
+
+/** Drops files the house already has (shown, held or waiting for review). */
+async function newToHouse(env: Env, houseId: string, photos: PreparedPhoto[]): Promise<PreparedPhoto[]> {
+  if (photos.length === 0) return photos;
+  const { results } = await env.DB.prepare(
+    `SELECT content_hash FROM photos WHERE house_id = ?1 AND status != 'deleted' AND content_hash IS NOT NULL`,
+  )
+    .bind(houseId)
+    .all<{ content_hash: string }>();
+  const existing = new Set(results.map((r) => r.content_hash));
+  return photos.filter((p) => !existing.has(p.hash));
 }
 
 async function readPhotos(form: FormData): Promise<PreparedPhoto[]> {
@@ -246,11 +277,13 @@ async function readPhotos(form: FormData): Promise<PreparedPhoto[]> {
     const cleanThumb = sanitizeJpeg(new Uint8Array(await thumb.arrayBuffer()), MAX_THUMB_SIDE);
     if (looksLikeVideo(bytes)) {
       const video = checkVideo(bytes);
-      photos.push({ kind: 'video', mime: video.mime, data: video.data, width: cleanThumb.width, height: cleanThumb.height, thumb: cleanThumb });
+      const hash = await contentHash(video.data);
+      photos.push({ kind: 'video', mime: video.mime, data: video.data, width: cleanThumb.width, height: cleanThumb.height, thumb: cleanThumb, hash });
     } else {
       if (full.size > MAX_PHOTO_BYTES) throw invalid('photos', 'A foto é demasiado grande.');
       const photo = sanitizeJpeg(bytes, MAX_PHOTO_SIDE);
-      photos.push({ kind: 'photo', mime: 'image/jpeg', data: photo.data, width: photo.width, height: photo.height, thumb: cleanThumb });
+      const hash = await contentHash(photo.data);
+      photos.push({ kind: 'photo', mime: 'image/jpeg', data: photo.data, width: photo.width, height: photo.height, thumb: cleanThumb, hash });
     }
   }
   return photos;
@@ -287,8 +320,9 @@ async function storePhotos(
     keys.push(thumbKey);
     statements.push(
       env.DB.prepare(
-        `INSERT INTO photos (id, house_id, width, height, bytes, thumb_bytes, creator_hash, created_at, status, pending, kind, mime)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)`,
+        `INSERT INTO photos (id, house_id, width, height, bytes, thumb_bytes, creator_hash, created_at, status, pending, kind, mime,
+                             content_hash)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)`,
       ).bind(
         photoId,
         houseId,
@@ -302,6 +336,7 @@ async function storePhotos(
         hold ? 1 : 0,
         photo.kind,
         photo.mime,
+        photo.hash,
       ),
     );
   }
@@ -336,8 +371,10 @@ export async function createHouse(req: Request, env: Env): Promise<Response> {
   if (/https?:\/\/|www\.|@/i.test(address)) throw invalid('address', 'Morada inválida.');
   const lat = parseCoordinate(form.get('lat'), 'lat');
   const lng = parseCoordinate(form.get('lng'), 'lng');
+  const lightsOn = parseLightsOn(form.get('lightsOn'));
+  const lightsOff = parseLightsOff(form.get('lightsOff'));
   assertConsent(form);
-  const photos = await readPhotos(form);
+  const photos = uniquePhotos(await readPhotos(form));
   // The season always comes from the site's active mode, never from the client.
   const { season } = await getSettings(env);
 
@@ -357,6 +394,8 @@ export async function createHouse(req: Request, env: Env): Promise<Response> {
 
   // In approval mode or during a surge the house waits for a moderator; its photos go with it.
   const hold = needsReview(title, description, address) || (await mustHoldNewContent(env));
+  // Nobody types the address: the street and locality come from the point on the map.
+  const place = address || (await placeName(env, lat, lng));
   const id = newId();
   const now = nowSeconds();
   const { statements, keys } = await storePhotos(env, id, photos, ipHash, hold);
@@ -364,9 +403,10 @@ export async function createHouse(req: Request, env: Env): Promise<Response> {
     env,
     [
       env.DB.prepare(
-        `INSERT INTO houses (id, title, description, address, lat, lng, season, creator_hash, created_at, updated_at, status, pending)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9, ?10, ?11)`,
-      ).bind(id, title, description, address, lat, lng, season, ipHash, now, hold ? 'hidden' : 'visible', hold ? 1 : 0),
+        `INSERT INTO houses (id, title, description, address, lat, lng, season, creator_hash, created_at, updated_at, status, pending,
+                             lights_on, lights_off)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9, ?10, ?11, ?12, ?13)`,
+      ).bind(id, title, description, place, lat, lng, season, ipHash, now, hold ? 'hidden' : 'visible', hold ? 1 : 0, lightsOn, lightsOff),
       ...statements,
       refreshHouseStats(env, id),
     ],
@@ -380,10 +420,12 @@ export async function addPhotos(req: Request, env: Env, rawId: string): Promise<
   const form = await readMultipart(req);
   assertHoneypotEmpty(form.get('website'));
   assertConsent(form);
-  const photos = await readPhotos(form);
-  if (photos.length === 0) throw invalid('photos', 'Escolhe pelo menos uma foto.');
+  const sent = await readPhotos(form);
+  if (sent.length === 0) throw invalid('photos', 'Escolhe pelo menos uma foto.');
 
   await requireActiveHouse(env, houseId);
+  const photos = await newToHouse(env, houseId, uniquePhotos(sent));
+  if (photos.length === 0) throw invalid('photos', 'Estas fotos já estão nesta casa.');
   const counted = await env.DB.prepare(`SELECT COUNT(*) AS total FROM photos WHERE house_id = ?1 AND status != 'deleted'`)
     .bind(houseId)
     .first<{ total: number }>();

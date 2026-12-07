@@ -2,6 +2,7 @@ import { navigationLink, pickMedia, reportDialog, reviewMedia, RULES_TEXT, share
 import { api, photoUrl } from '../api.js';
 import { appendPhotos } from '../images.js';
 import { focusHouse, upsertHouse } from '../map.js';
+import { lightsText } from '../hours.js';
 import { getTurnstileToken } from '../turnstile.js';
 import { fill, formatDate, h, icon, starsRow, storageGet, storageSet, toast } from '../ui.js';
 
@@ -52,6 +53,7 @@ export async function renderHouse(panel, id, { close, reload, keepView = false, 
   fill(panel,
     h('div', { class: 'sheet-head' }, h('h1', { text: house.title }), closeButton(close)),
     house.address ? h('p', { class: 'address' }, icon('pin'), h('span', { text: house.address })) : null,
+    lightsText(house.lightsOn, house.lightsOff) ? h('p', { class: 'address' }, icon('clock'), h('span', { text: lightsText(house.lightsOn, house.lightsOff) })) : null,
     h('div', { class: 'rating-line' }, starsRow(house.rating, house.ratingCount)),
     gallery(photos, house, reload),
     (() => {

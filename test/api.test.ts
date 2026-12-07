@@ -2,6 +2,8 @@ import { env } from 'cloudflare:test';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Env } from '../src/env';
 import { sanitizeJpeg } from '../src/images';
+import { formatPlace } from '../src/geocode';
+import { lightsText } from '../src/hours';
 import { networkOf } from '../src/util';
 import worker from '../src/index';
 import { HUGE_SIDE, PHOTO_WITH_EXIF, PNG, PROGRESSIVE_WITH_COMMENT, THUMB } from './fixtures';
@@ -45,16 +47,25 @@ function bytes(b64: string): Uint8Array {
 let turnstileOk = true;
 let turnstileCalls = 0;
 let turnstileHost = '';
+let geocoderCalls = 0;
+let geocoderDown = false;
 
 beforeEach(() => {
   turnstileOk = true;
   turnstileCalls = 0;
   turnstileHost = '';
+  geocoderCalls = 0;
+  geocoderDown = false;
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
     const url = input instanceof Request ? input.url : String(input);
     if (url.startsWith('https://challenges.cloudflare.com/turnstile/v0/siteverify')) {
       turnstileCalls++;
       return Response.json({ success: turnstileOk, ...(turnstileHost ? { hostname: turnstileHost } : {}) });
+    }
+    if (url.startsWith('https://geo.test/reverse?')) {
+      geocoderCalls++;
+      if (geocoderDown) throw new Error('timeout');
+      return Response.json({ address: { road: 'Rua João Vilarett', village: 'Fernão Ferro', city: 'Seixal' } });
     }
     if (url === `https://${TEAM}/cdn-cgi/access/certs`) return Response.json({ keys: [{ kid: 'k1', kty: 'RSA', n: accessJwk.n, e: accessJwk.e }] });
     throw new Error(`unexpected outbound fetch: ${url}`);
@@ -107,7 +118,8 @@ function houseForm(fields: Record<string, string> = {}, photos = 0): FormData {
   form.set('consent', 'yes');
   form.set('turnstileToken', 'token');
   for (let i = 0; i < photos; i++) {
-    form.set(`photo${i}`, new File([bytes(PHOTO_WITH_EXIF)], `p${i}.jpg`, { type: 'image/jpeg' }));
+    // Two different pictures: the same file twice is stored once.
+    form.set(`photo${i}`, new File([bytes(i % 2 ? PROGRESSIVE_WITH_COMMENT : PHOTO_WITH_EXIF)], `p${i}.jpg`, { type: 'image/jpeg' }));
     form.set(`thumb${i}`, new File([bytes(THUMB)], `t${i}.jpg`, { type: 'image/jpeg' }));
   }
   for (const [k, v] of Object.entries(fields)) form.set(k, v);
@@ -152,8 +164,8 @@ describe('houses', () => {
     const data = await getHouse(id);
     expect(data.photos).toHaveLength(2);
     expect(data.house.photoCount).toBe(2);
-    const photo = data.photos[0];
-    expect(photo.width).toBe(64);
+    const photo = data.photos.find((p: any) => p.width === 64);
+    expect(photo).toBeDefined();
     expect(photo.height).toBe(48);
 
     const res = await call(`/photos/${photo.id}.jpg`);
@@ -1049,5 +1061,65 @@ describe('link previews', () => {
       expect(meta(html, 'og:title')).toBe('Casas de Natal: o mapa das casas mais iluminadas');
       expect(meta(html, 'og:image')).toBe('https://casasiluminadas.com/icons/og-christmas.jpg');
     }
+  });
+});
+
+describe('address, lights and repeated photos', () => {
+  const geo = { GEOCODER_URL: 'https://geo.test/reverse' };
+
+  it('fills an empty address from the point on the map, best effort', async () => {
+    const res = await call('/api/houses', { form: houseForm({ address: '' }), envOverride: geo });
+    const id = ((await res.json()) as { id: string }).id;
+    expect((await getHouse(id)).house.address).toBe('Rua João Vilarett, Fernão Ferro');
+
+    const typed = await call('/api/houses', { form: houseForm(), envOverride: geo });
+    expect((await getHouse(((await typed.json()) as { id: string }).id)).house.address).toBe('Rua das Flores 12, 2840-123 Seixal');
+    expect(geocoderCalls).toBe(1);
+
+    geocoderDown = true;
+    const down = await call('/api/houses', { form: houseForm({ address: '' }), envOverride: geo });
+    expect(down.status).toBe(201);
+    expect((await getHouse(((await down.json()) as { id: string }).id)).house.address).toBe('');
+  });
+
+  it('formats places and lights', () => {
+    expect(formatPlace({ road: 'Rua Teófilo Braga', town: 'Quinta do Conde' })).toBe('Rua Teófilo Braga, Quinta do Conde');
+    expect(formatPlace({ village: 'Fernão Ferro' })).toBe('Fernão Ferro');
+    expect(formatPlace(undefined)).toBe('');
+    expect(lightsText('sunset', '23:30')).toBe('Luzes do pôr do sol às 23h30');
+    expect(lightsText('17:30', '02:00')).toBe('Luzes das 17h30 às 2h');
+    expect(lightsText('18:00', null)).toBe('Luzes a partir das 18h');
+    expect(lightsText(null, '23:00')).toBe('Luzes até às 23h');
+    expect(lightsText(null, null)).toBe('');
+  });
+
+  it('stores the lights hours and refuses odd values', async () => {
+    const id = await createHouse({ lightsOn: 'sunset', lightsOff: '23:30' });
+    expect((await getHouse(id)).house).toMatchObject({ lightsOn: 'sunset', lightsOff: '23:30' });
+    const none = await createHouse();
+    expect((await getHouse(none)).house).toMatchObject({ lightsOn: null, lightsOff: null });
+    expect((await call('/api/houses', { form: houseForm({ lightsOn: '18:15' }) })).status).toBe(400);
+    expect((await call('/api/houses', { form: houseForm({ lightsOff: 'sunset' }) })).status).toBe(400);
+    const page = await (await call(`/casa/${id}`, { headers: { 'User-Agent': 'WhatsApp/2' } })).text();
+    expect(page).toContain('Luzes do pôr do sol às 23h30');
+  });
+
+  it('keeps one copy of a photo sent twice', async () => {
+    const twice = houseForm({}, 1);
+    twice.set('photo1', new File([bytes(PHOTO_WITH_EXIF)], 'p1.jpg'));
+    twice.set('thumb1', new File([bytes(THUMB)], 't1.jpg'));
+    const created = await call('/api/houses', { form: twice });
+    const id = ((await created.json()) as { id: string }).id;
+    expect((await getHouse(id)).house.photoCount).toBe(1);
+
+    const again = new FormData();
+    again.set('consent', 'yes');
+    again.set('turnstileToken', 'token');
+    again.set('photo0', new File([bytes(PHOTO_WITH_EXIF)], 'p.jpg'));
+    again.set('thumb0', new File([bytes(THUMB)], 't.jpg'));
+    const res = await call(`/api/houses/${id}/photos`, { form: again });
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as any).error.message).toBe('Estas fotos já estão nesta casa.');
+    expect((await getHouse(id)).house.photoCount).toBe(1);
   });
 });

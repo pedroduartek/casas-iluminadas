@@ -15,6 +15,8 @@ export default defineConfig(async () => {
             ACCESS_TEAM_DOMAIN: 'luzes.cloudflareaccess.com',
             ACCESS_AUD: 'aud-tag-0123456789',
             ADMIN_EMAILS: 'admin@example.com',
+            // Tests never call OpenStreetMap.
+            GEOCODER_URL: '',
           },
         },
       }),
