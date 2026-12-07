@@ -267,8 +267,8 @@ svg {
 }
 
 .pin svg {
-  width: 36px;
-  height: 36px;
+  width: 42px;
+  height: 42px;
   fill: var(--gold);
   stroke: var(--pin-line);
   stroke-width: 0.6;
@@ -298,12 +298,100 @@ svg {
 
 .pin .ball {
   fill: #e8343b;
-  stroke: none;
+  stroke: rgba(0, 0, 0, 0.35);
+  stroke-width: 0.2;
 }
 
 .pin .ball.gold,
 .pin .tree-star {
   fill: var(--gold);
+}
+
+.pin .ball.blue {
+  fill: #3d8bff;
+}
+
+.pin .ball.silver {
+  fill: #e6eef5;
+}
+
+.pin .garland {
+  fill: none;
+  stroke: #ffd66b;
+  stroke-width: 0.55;
+  stroke-linecap: round;
+}
+
+.pin .snow {
+  fill: none;
+  stroke: #f4fbff;
+  stroke-width: 0.8;
+  stroke-linecap: round;
+}
+
+.pin .light {
+  stroke: none;
+  animation: twinkle 1.6s ease-in-out infinite;
+}
+
+.pin .light.warm { fill: #fff3b0; }
+.pin .light.pink { fill: #ff6fa8; }
+.pin .light.cyan { fill: #6fe3ff; }
+.pin .light.yellow { fill: #ffe14d; }
+.pin .light.green { fill: #8dff8a; }
+
+.pin .d1 { animation-delay: 0.4s; }
+.pin .d2 { animation-delay: 0.8s; }
+.pin .d3 { animation-delay: 1.2s; }
+
+.pin .star-rays {
+  fill: none;
+  stroke: #ffe58a;
+  stroke-width: 0.45;
+  stroke-linecap: round;
+}
+
+.pin .present rect {
+  fill: #d6283a;
+  stroke: rgba(0, 0, 0, 0.4);
+  stroke-width: 0.2;
+}
+
+.pin .present.blue rect { fill: #2f6fe0; }
+.pin .present.green rect { fill: #1fa35a; }
+
+.pin .present .ribbon {
+  fill: none;
+  stroke: #ffd66b;
+  stroke-width: 0.5;
+}
+
+.pin .sparkle {
+  fill: #fffbe6;
+  stroke: none;
+  animation: twinkle 2s ease-in-out infinite;
+}
+
+.pin-level-10 svg {
+  filter: drop-shadow(0 0 6px rgba(var(--glow-rgb), 1)) drop-shadow(0 0 14px rgba(var(--glow-rgb), 0.7));
+}
+
+.pin-level-10 .tree-star {
+  animation: twinkle 2.4s ease-in-out infinite;
+}
+
+@keyframes twinkle {
+  50% {
+    opacity: 0.25;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pin .light,
+  .pin .sparkle,
+  .pin-level-10 .tree-star {
+    animation: none;
+  }
 }
 
 .pin .tree-star {
@@ -325,31 +413,6 @@ svg {
 
 .pin-rated svg {
   fill: var(--gold-strong);
-}
-
-.pin-tier-1 svg {
-  width: 44px;
-  height: 44px;
-  filter: drop-shadow(0 0 9px rgba(var(--glow-rgb), 0.95));
-}
-
-.pin-tier-2 svg {
-  width: 52px;
-  height: 52px;
-  filter: drop-shadow(0 0 8px rgba(var(--glow-rgb), 1)) drop-shadow(0 0 16px rgba(var(--glow-rgb), 0.8));
-  animation: pin-glow 2.4s ease-in-out infinite;
-}
-
-@keyframes pin-glow {
-  50% {
-    filter: drop-shadow(0 0 4px rgba(var(--glow-rgb), 0.8)) drop-shadow(0 0 10px rgba(var(--glow-rgb), 0.5));
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .pin-tier-2 svg {
-    animation: none;
-  }
 }
 
 .cluster {

@@ -1,5 +1,6 @@
 import { api } from './api.js';
 import { h, openDialog, toast } from './ui.js';
+import { decorationLevel, treeSvg } from './tree.js';
 
 // Greater Lisbon, both banks of the Tagus: where the site opens until the visitor's location is known.
 const DEFAULT_VIEW = { lat: 38.68, lng: -9.15, zoom: 11 };
@@ -21,41 +22,16 @@ export function onHousesChanged(fn) {
   return () => listeners.delete(fn);
 }
 
-// Pin sizes by relevance: 0 normal, 1 a stand-out house, 2 one of the most loved.
-const PIN_SIZES = [36, 44, 52];
+const PIN_SIZE = 42;
 
-const pinIcon = (rated, tier = 0) =>
+// Christmas: a tree decorated by how loved the house is. Halloween: the classic pin with a pumpkin (CSS picks one by season).
+const pinIcon = (rated, level = 1) =>
   L.divIcon({
-    className: `pin${rated ? ' pin-rated' : ''}${tier ? ` pin-tier-${tier}` : ''}`,
-    // Christmas: a decorated tree. Halloween: the classic pin with a pumpkin (CSS picks one by season).
-    html: '<svg viewBox="0 0 24 24" aria-hidden="true"><g class="pin-tree"><rect class="trunk" x="10.6" y="20" width="2.8" height="3.2" rx=".4"/><path class="leaves" d="M12 3.2 7 9.6h2.4l-3.8 5h2.6L4 20.4h16l-4.2-5.8h2.6l-3.8-5H17Z"/><circle class="ball" cx="10" cy="12.6" r=".9"/><circle class="ball gold" cx="14.3" cy="15.8" r=".9"/><circle class="ball" cx="9" cy="18" r=".9"/><circle class="ball gold" cx="12.6" cy="9.4" r=".8"/><circle class="ball" cx="15.6" cy="18.6" r=".8"/><path class="tree-star" d="m12 .6.75 1.55 1.7.2-1.25 1.15.35 1.7L12 4.35l-1.55.85.35-1.7-1.25-1.15 1.7-.2Z"/></g><g class="pin-classic"><path d="M12 2a7 7 0 0 0-7 7c0 5.25 7 13 7 13s7-7.75 7-13a7 7 0 0 0-7-7Z"/><g class="pin-pumpkin"><rect x="11.4" y="5" width="1.2" height="1.8" rx=".5"/><ellipse cx="10.2" cy="9.3" rx="2.1" ry="2.6"/><ellipse cx="13.8" cy="9.3" rx="2.1" ry="2.6"/><ellipse cx="12" cy="9.3" rx="1.9" ry="2.8"/></g></g></svg>',
-    iconSize: [PIN_SIZES[tier], PIN_SIZES[tier]],
-    iconAnchor: [PIN_SIZES[tier] / 2, PIN_SIZES[tier] - 2],
+    className: `pin pin-level-${level}${rated ? ' pin-rated' : ''}`,
+    html: `<svg viewBox="-1 -2 26 26" aria-hidden="true">${treeSvg(level)}<g class="pin-classic"><path d="M12 2a7 7 0 0 0-7 7c0 5.25 7 13 7 13s7-7.75 7-13a7 7 0 0 0-7-7Z"/><g class="pin-pumpkin"><rect x="11.4" y="5" width="1.2" height="1.8" rx=".5"/><ellipse cx="10.2" cy="9.3" rx="2.1" ry="2.6"/><ellipse cx="13.8" cy="9.3" rx="2.1" ry="2.6"/><ellipse cx="12" cy="9.3" rx="1.9" ry="2.8"/></g></g></svg>`,
+    iconSize: [PIN_SIZE, PIN_SIZE],
+    iconAnchor: [PIN_SIZE / 2, PIN_SIZE - 2],
   });
-
-// Same Bayesian average as the list: a few ratings are pulled towards 3.5.
-const PRIOR_RATING = 3.5;
-const PRIOR_WEIGHT = 5;
-
-/** How much a house stands out: ratings, comments and visits, each with diminishing returns. 0 without any. */
-export function relevance(house) {
-  const ratings = house.ratingCount ?? 0;
-  const comments = house.commentCount ?? 0;
-  const views = house.views ?? 0;
-  if (!ratings && !comments && !views) return 0;
-  const quality = ratings ? ((house.rating ?? 0) * ratings + PRIOR_RATING * PRIOR_WEIGHT) / (ratings + PRIOR_WEIGHT) - 3 : 0;
-  return Math.max(0, 2 * quality + 1.5 * Math.log1p(ratings) + Math.log1p(comments) + 0.5 * Math.log1p(views));
-}
-
-/** The top 10% of the houses on screen get tier 2, the next 25% tier 1; houses nobody touched stay at 0. */
-export function relevanceTiers(houses) {
-  const ranked = houses.map((h) => [h.id, relevance(h)]).filter(([, r]) => r > 0).sort((a, b) => b[1] - a[1]);
-  const top = Math.ceil(houses.length * 0.1);
-  const next = Math.ceil(houses.length * 0.35);
-  const tiers = new Map();
-  ranked.forEach(([id], i) => tiers.set(id, i < top ? 2 : i < next ? 1 : 0));
-  return tiers;
-}
 
 export function initMap(openHouse) {
   onOpenHouse = openHouse;
@@ -117,24 +93,23 @@ async function loadHouses() {
 function setHouses(list) {
   const seen = new Set();
   const toAdd = [];
-  const tiers = relevanceTiers(list);
   for (const house of list) {
     seen.add(house.id);
     state.houses.set(house.id, house);
-    const tier = tiers.get(house.id) ?? 0;
+    const tier = decorationLevel(house);
     const existing = markers.get(house.id);
     if (existing && (existing.options.tier !== tier || existing.options.rated !== house.ratingCount > 0)) {
       existing.options.tier = tier;
       existing.options.rated = house.ratingCount > 0;
       existing.setIcon(pinIcon(house.ratingCount > 0, tier));
-      existing.setZIndexOffset(tier * 1000);
+      existing.setZIndexOffset(tier * 100);
     }
     if (!existing) {
       const marker = L.marker([house.lat, house.lng], {
         icon: pinIcon(house.ratingCount > 0, tier),
         tier,
         rated: house.ratingCount > 0,
-        zIndexOffset: tier * 1000,
+        zIndexOffset: tier * 100,
         title: house.title,
         alt: house.title,
         keyboard: true,
