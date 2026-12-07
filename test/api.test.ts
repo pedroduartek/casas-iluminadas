@@ -1123,3 +1123,36 @@ describe('address, lights and repeated photos', () => {
     expect((await getHouse(id)).house.photoCount).toBe(1);
   });
 });
+
+describe('visits', () => {
+  const view = (id: string, ip: string) => call(`/api/houses/${id}/view`, { method: 'POST', ip, json: {} });
+
+  it('counts one visit per network and day and shows it', async () => {
+    const id = await createHouse();
+    const ip = newIp();
+    expect(await (await view(id, ip)).json()).toEqual({ views: 1, counted: true });
+    expect(await (await view(id, ip)).json()).toEqual({ views: 1, counted: false });
+    expect(await (await view(id, newIp())).json()).toEqual({ views: 2, counted: true });
+    expect((await getHouse(id)).house.views).toBe(2);
+    const list = (await (await call('/api/houses')).json()) as any;
+    expect(list.houses.find((h: any) => h.id === id).views).toBe(2);
+    expect((await view('AAAAAAAAAAAA', newIp())).status).toBe(404);
+    expect((await call(`/api/houses/${id}/view`, { method: 'POST', json: {}, origin: 'https://evil.example' })).status).toBe(403);
+  });
+
+  it('stops counting at the daily limit and cleans old days', async () => {
+    const id = await createHouse();
+    const day = Math.floor(Date.now() / 1000 / 86400);
+    await testEnv.DB.prepare(`INSERT OR REPLACE INTO usage_counters (name, value) VALUES (?1, 20000)`).bind(`views:${day}`).run();
+    expect(await (await view(id, newIp())).json()).toEqual({ views: 0, counted: false });
+    await testEnv.DB.batch([
+      testEnv.DB.prepare(`INSERT INTO house_views (house_id, viewer_hash, day) VALUES (?1, 'old', ?2)`).bind(id, day - 3),
+      testEnv.DB.prepare(`INSERT INTO usage_counters (name, value) VALUES (?1, 5)`).bind(`views:${day - 3}`),
+    ]);
+    const { cleanViews } = await import('../src/views');
+    await testEnv.DB.batch(cleanViews(testEnv));
+    expect(await testEnv.DB.prepare(`SELECT COUNT(*) AS n FROM house_views WHERE day < ?1`).bind(day - 1).first('n')).toBe(0);
+    expect(await testEnv.DB.prepare(`SELECT value FROM usage_counters WHERE name = ?1`).bind(`views:${day}`).first('value')).toBe(20000);
+    expect(await testEnv.DB.prepare(`SELECT COUNT(*) AS n FROM usage_counters WHERE name = ?1`).bind(`views:${day - 3}`).first('n')).toBe(0);
+  });
+});

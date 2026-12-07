@@ -21,13 +21,40 @@ export function onHousesChanged(fn) {
   return () => listeners.delete(fn);
 }
 
-const pinIcon = (rated) =>
+// Pin sizes by relevance: 0 normal, 1 a stand-out house, 2 one of the most loved.
+const PIN_SIZES = [36, 44, 52];
+
+const pinIcon = (rated, tier = 0) =>
   L.divIcon({
-    className: rated ? 'pin pin-rated' : 'pin',
+    className: `pin${rated ? ' pin-rated' : ''}${tier ? ` pin-tier-${tier}` : ''}`,
     html: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a7 7 0 0 0-7 7c0 5.25 7 13 7 13s7-7.75 7-13a7 7 0 0 0-7-7Z"/><path class="pin-star" d="m12 5.6 1.1 2.3 2.5.3-1.8 1.7.5 2.5-2.3-1.2-2.3 1.2.5-2.5-1.8-1.7 2.5-.3Z"/><g class="pin-pumpkin"><rect x="11.4" y="5" width="1.2" height="1.8" rx=".5"/><ellipse cx="10.2" cy="9.3" rx="2.1" ry="2.6"/><ellipse cx="13.8" cy="9.3" rx="2.1" ry="2.6"/><ellipse cx="12" cy="9.3" rx="1.9" ry="2.8"/></g></svg>',
-    iconSize: [36, 36],
-    iconAnchor: [18, 34],
+    iconSize: [PIN_SIZES[tier], PIN_SIZES[tier]],
+    iconAnchor: [PIN_SIZES[tier] / 2, PIN_SIZES[tier] - 2],
   });
+
+// Same Bayesian average as the list: a few ratings are pulled towards 3.5.
+const PRIOR_RATING = 3.5;
+const PRIOR_WEIGHT = 5;
+
+/** How much a house stands out: ratings, comments and visits, each with diminishing returns. 0 without any. */
+export function relevance(house) {
+  const ratings = house.ratingCount ?? 0;
+  const comments = house.commentCount ?? 0;
+  const views = house.views ?? 0;
+  if (!ratings && !comments && !views) return 0;
+  const quality = ratings ? ((house.rating ?? 0) * ratings + PRIOR_RATING * PRIOR_WEIGHT) / (ratings + PRIOR_WEIGHT) - 3 : 0;
+  return Math.max(0, 2 * quality + 1.5 * Math.log1p(ratings) + Math.log1p(comments) + 0.5 * Math.log1p(views));
+}
+
+/** The top 10% of the houses on screen get tier 2, the next 25% tier 1; houses nobody touched stay at 0. */
+export function relevanceTiers(houses) {
+  const ranked = houses.map((h) => [h.id, relevance(h)]).filter(([, r]) => r > 0).sort((a, b) => b[1] - a[1]);
+  const top = Math.ceil(houses.length * 0.1);
+  const next = Math.ceil(houses.length * 0.35);
+  const tiers = new Map();
+  ranked.forEach(([id], i) => tiers.set(id, i < top ? 2 : i < next ? 1 : 0));
+  return tiers;
+}
 
 export function initMap(openHouse) {
   onOpenHouse = openHouse;
@@ -89,12 +116,24 @@ async function loadHouses() {
 function setHouses(list) {
   const seen = new Set();
   const toAdd = [];
+  const tiers = relevanceTiers(list);
   for (const house of list) {
     seen.add(house.id);
     state.houses.set(house.id, house);
-    if (!markers.has(house.id)) {
+    const tier = tiers.get(house.id) ?? 0;
+    const existing = markers.get(house.id);
+    if (existing && (existing.options.tier !== tier || existing.options.rated !== house.ratingCount > 0)) {
+      existing.options.tier = tier;
+      existing.options.rated = house.ratingCount > 0;
+      existing.setIcon(pinIcon(house.ratingCount > 0, tier));
+      existing.setZIndexOffset(tier * 1000);
+    }
+    if (!existing) {
       const marker = L.marker([house.lat, house.lng], {
-        icon: pinIcon(house.ratingCount > 0),
+        icon: pinIcon(house.ratingCount > 0, tier),
+        tier,
+        rated: house.ratingCount > 0,
+        zIndexOffset: tier * 1000,
         title: house.title,
         alt: house.title,
         keyboard: true,

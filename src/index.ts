@@ -22,6 +22,7 @@ import { isSharePage, sharePage } from './share';
 import { addPhotos, createHouse, featuredHouses, getHouse, listHouses, servePhoto } from './routes/houses';
 import { addComment, rateHouse, report } from './routes/interactions';
 import { nowSeconds } from './util';
+import { cleanViews, countView } from './views';
 
 type Handler = (req: Request, env: Env, params: string[]) => Promise<Response>;
 
@@ -67,6 +68,12 @@ const routes: Route[] = [
     method: 'POST',
     pattern: new RegExp(`^/api/houses/${ID}/rating$`),
     handler: (req, env, [id]) => rateHouse(req, env, id!),
+    write: true,
+  },
+  {
+    method: 'POST',
+    pattern: new RegExp(`^/api/houses/${ID}/view$`),
+    handler: (req, env, [id]) => countView(req, env, id!),
     write: true,
   },
   { method: 'POST', pattern: /^\/api\/reports$/, handler: (req, env) => report(req, env), write: true },
@@ -159,6 +166,9 @@ export default {
 
   async scheduled(_controller, env): Promise<void> {
     // Old rate-limit windows are useless after two days.
-    await env.DB.prepare(`DELETE FROM rate_limits WHERE window_start < ?1`).bind(nowSeconds() - 2 * 86400).run();
+    await env.DB.batch([
+      env.DB.prepare(`DELETE FROM rate_limits WHERE window_start < ?1`).bind(nowSeconds() - 2 * 86400),
+      ...cleanViews(env),
+    ]);
   },
 } satisfies ExportedHandler<Env>;

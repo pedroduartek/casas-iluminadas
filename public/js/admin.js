@@ -503,7 +503,7 @@ async function renderHouses(isCurrent) {
               house.address ? h('p', { text: house.address }) : null,
               h('p', {
                 class: 'admin-meta',
-                text: `${plural(house.photo_count, 'foto', 'fotos')} · ${plural(house.comment_count, 'comentário', 'comentários')} · ${house.rating_count ? `${(house.rating_sum / house.rating_count).toFixed(1).replace('.', ',')} em ${plural(house.rating_count, 'avaliação', 'avaliações')}` : 'sem avaliações'} · id ${house.id}`,
+                text: `${plural(house.photo_count, 'foto', 'fotos')} · ${plural(house.comment_count, 'comentário', 'comentários')} · ${plural(house.view_count ?? 0, 'visita', 'visitas')} · ${house.rating_count ? `${(house.rating_sum / house.rating_count).toFixed(1).replace('.', ',')} em ${plural(house.rating_count, 'avaliação', 'avaliações')}` : 'sem avaliações'} · id ${house.id}`,
               }),
               meta(house),
               moderationActions('house', { ...house, house_id: house.id }, render),

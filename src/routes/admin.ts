@@ -249,7 +249,7 @@ export async function adminHouses(req: Request, env: Env): Promise<Response> {
   const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
   const { results } = await env.DB.prepare(
     `SELECT id, title, description, address, lat, lng, season, status, approved, report_count, rating_sum, rating_count,
-            lights_on, lights_off, comment_count, photo_count, cover_photo_id, created_at, substr(creator_hash, 1, 8) AS network,
+            lights_on, lights_off, view_count, comment_count, photo_count, cover_photo_id, created_at, substr(creator_hash, 1, 8) AS network,
             EXISTS (SELECT 1 FROM blocked_networks b WHERE b.network_hash = houses.creator_hash) AS blocked
        FROM houses ${where}
       ORDER BY created_at DESC

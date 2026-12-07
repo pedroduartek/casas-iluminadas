@@ -63,6 +63,7 @@ interface HouseRow {
   season: Season;
   lights_on: string | null;
   lights_off: string | null;
+  view_count: number;
 }
 
 // Ranking uses a Bayesian average: a few ratings say little, so they are pulled towards a neutral score.
@@ -105,7 +106,7 @@ export async function listHouses(req: Request, env: Env): Promise<Response> {
   // Only the active season's houses are on the map; the others wait for their season.
   const { season } = await getSettings(env);
   const { results } = await env.DB.prepare(
-    `SELECT id, title, lat, lng, rating_sum, rating_count, comment_count, photo_count, cover_photo_id
+    `SELECT id, title, lat, lng, rating_sum, rating_count, comment_count, photo_count, cover_photo_id, view_count
        FROM houses
       WHERE status = 'visible' AND season = ?6 AND lat BETWEEN ?1 AND ?2 AND lng BETWEEN ?3 AND ?4
       ORDER BY rating_count DESC, created_at DESC
@@ -126,6 +127,7 @@ export async function listHouses(req: Request, env: Env): Promise<Response> {
         ratingCount: r.rating_count,
         commentCount: r.comment_count,
         photoCount: r.photo_count,
+        views: r.view_count,
         cover: r.cover_photo_id,
       })),
       truncated,
@@ -176,7 +178,7 @@ export async function getHouse(env: Env, rawId: string): Promise<Response> {
   const id = parseId(rawId);
   const house = await env.DB.prepare(
     `SELECT id, title, description, address, lat, lng, rating_sum, rating_count, comment_count, photo_count,
-            cover_photo_id, created_at, season, lights_on, lights_off
+            cover_photo_id, created_at, season, lights_on, lights_off, view_count
        FROM houses WHERE id = ?1 AND status = 'visible'`,
   )
     .bind(id)
@@ -211,6 +213,7 @@ export async function getHouse(env: Env, rawId: string): Promise<Response> {
       season: house.season,
       lightsOn: house.lights_on,
       lightsOff: house.lights_off,
+      views: house.view_count,
       // Out-of-season houses can still be opened from an old link, but not changed.
       inSeason: house.season === season,
     },

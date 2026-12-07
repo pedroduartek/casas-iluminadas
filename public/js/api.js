@@ -44,6 +44,7 @@ export const api = {
   createHouse: (form) => request('/api/houses', { method: 'POST', body: form }),
   addPhotos: (id, form) => request(`/api/houses/${encodeURIComponent(id)}/photos`, { method: 'POST', body: form }),
   comment: (id, data) => postJson(`/api/houses/${encodeURIComponent(id)}/comments`, data),
+  view: (id) => postJson(`/api/houses/${encodeURIComponent(id)}/view`, {}),
   rate: (id, data) => postJson(`/api/houses/${encodeURIComponent(id)}/rating`, data),
   report: (data) => postJson('/api/reports', data),
 };

@@ -296,6 +296,31 @@ svg {
   fill: var(--gold-strong);
 }
 
+.pin-tier-1 svg {
+  width: 44px;
+  height: 44px;
+  filter: drop-shadow(0 0 9px rgba(var(--glow-rgb), 0.95));
+}
+
+.pin-tier-2 svg {
+  width: 52px;
+  height: 52px;
+  filter: drop-shadow(0 0 8px rgba(var(--glow-rgb), 1)) drop-shadow(0 0 16px rgba(var(--glow-rgb), 0.8));
+  animation: pin-glow 2.4s ease-in-out infinite;
+}
+
+@keyframes pin-glow {
+  50% {
+    filter: drop-shadow(0 0 4px rgba(var(--glow-rgb), 0.8)) drop-shadow(0 0 10px rgba(var(--glow-rgb), 0.5));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pin-tier-2 svg {
+    animation: none;
+  }
+}
+
 .cluster {
   display: grid;
   place-items: center;
@@ -466,6 +491,32 @@ body.picking #map {
 
 .rate-saving[hidden] {
   display: none;
+}
+
+.spinner.small {
+  width: 16px;
+  height: 16px;
+  border-width: 2px;
+  border-top-color: currentColor;
+}
+
+.button .spinner {
+  margin-right: 8px;
+  vertical-align: -3px;
+}
+
+.views {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 12px;
+  color: var(--muted);
+}
+
+.views .icon {
+  width: 18px;
+  height: 18px;
+  fill: currentColor;
 }
 
 @keyframes spin {

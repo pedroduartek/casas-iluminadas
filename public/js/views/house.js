@@ -26,6 +26,7 @@ function summary(data) {
     ratingCount: house.ratingCount,
     commentCount: house.commentCount,
     photoCount: house.photoCount,
+    views: house.views,
     cover: data.photos[0]?.id ?? null,
   };
 }
@@ -47,6 +48,15 @@ export async function renderHouse(panel, id, { close, reload, keepView = false, 
   }
   if (!isCurrent()) return;
   const { house, photos, comments } = data;
+  const viewsText = (n) => `${n} ${n === 1 ? 'visita' : 'visitas'}`;
+  const viewsLabel = h('span', { text: viewsText(house.views) });
+  const viewsBadge = h('span', { class: 'views' }, icon('eye'), viewsLabel);
+  // Counted once per opening (not on reloads after a rating or comment); the server counts a network once a day.
+  if (!keepView) {
+    api.view(house.id).then((r) => {
+      if (r.views !== house.views) viewsLabel.textContent = viewsText(r.views);
+    }).catch(() => undefined);
+  }
   // A house from another season, opened by link, stays off this season's map and list.
   if (house.inSeason) upsertHouse(summary(data));
 
@@ -54,7 +64,7 @@ export async function renderHouse(panel, id, { close, reload, keepView = false, 
     h('div', { class: 'sheet-head' }, h('h1', { text: house.title }), closeButton(close)),
     house.address ? h('p', { class: 'address' }, icon('pin'), h('span', { text: house.address })) : null,
     lightsText(house.lightsOn, house.lightsOff) ? h('p', { class: 'address' }, icon('clock'), h('span', { text: lightsText(house.lightsOn, house.lightsOff) })) : null,
-    h('div', { class: 'rating-line' }, starsRow(house.rating, house.ratingCount)),
+    h('div', { class: 'rating-line' }, starsRow(house.rating, house.ratingCount), viewsBadge),
     gallery(photos, house, reload),
     (() => {
       const link = navigationLink(house);
@@ -475,13 +485,13 @@ function commentsBlock(house, comments, reload) {
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
     submit.disabled = true;
-    submit.textContent = 'A publicar…';
+    fill(submit, h('span', { class: 'spinner small', 'aria-hidden': 'true' }), 'A publicar…');
     try {
       const turnstileToken = await getTurnstileToken('comment');
       const result = await api.comment(house.id, { author: author.value, body: body.value, website: honeypot.value, turnstileToken });
       storageSet('commentName', author.value.trim());
+      await reload();
       toast(result.pending ? 'Obrigado! Fica visível depois de revisto pela moderação.' : 'Comentário publicado.');
-      reload();
     } catch (err) {
       toast(err.message, 'error');
       submit.disabled = false;
