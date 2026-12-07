@@ -1,6 +1,6 @@
 import { api } from './api.js';
 import { h, openDialog, toast } from './ui.js';
-import { decorationLevel, treeSvg } from './tree.js';
+import { decorationLevel, pumpkinSvg, treeSvg } from './pins.js';
 
 // Greater Lisbon, both banks of the Tagus: where the site opens until the visitor's location is known.
 const DEFAULT_VIEW = { lat: 38.68, lng: -9.15, zoom: 11 };
@@ -24,11 +24,11 @@ export function onHousesChanged(fn) {
 
 const PIN_SIZE = 42;
 
-// Christmas: a tree decorated by how loved the house is. Halloween: the classic pin with a pumpkin (CSS picks one by season).
+// A Christmas tree or a Halloween pumpkin, decorated by how loved the house is (CSS shows the active season's).
 const pinIcon = (rated, level = 1) =>
   L.divIcon({
     className: `pin pin-level-${level}${rated ? ' pin-rated' : ''}`,
-    html: `<svg viewBox="-1 -2 26 26" aria-hidden="true">${treeSvg(level)}<g class="pin-classic"><path d="M12 2a7 7 0 0 0-7 7c0 5.25 7 13 7 13s7-7.75 7-13a7 7 0 0 0-7-7Z"/><g class="pin-pumpkin"><rect x="11.4" y="5" width="1.2" height="1.8" rx=".5"/><ellipse cx="10.2" cy="9.3" rx="2.1" ry="2.6"/><ellipse cx="13.8" cy="9.3" rx="2.1" ry="2.6"/><ellipse cx="12" cy="9.3" rx="1.9" ry="2.8"/></g></g></svg>`,
+    html: `<svg viewBox="-1 -2 26 26" aria-hidden="true">${treeSvg(level)}${pumpkinSvg(level)}</svg>`,
     iconSize: [PIN_SIZE, PIN_SIZE],
     iconAnchor: [PIN_SIZE / 2, PIN_SIZE - 2],
   });

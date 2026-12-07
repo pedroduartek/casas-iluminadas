@@ -275,7 +275,7 @@ svg {
   filter: drop-shadow(0 0 6px rgba(var(--glow-rgb), 0.85));
 }
 
-.pin .pin-classic {
+.pin .pin-jack {
   display: none;
 }
 
@@ -397,18 +397,6 @@ svg {
 .pin .tree-star {
   stroke: #6b4a00;
   stroke-width: 0.3;
-}
-
-.pin .pin-pumpkin {
-  display: none;
-  fill: #ff8a1f;
-  stroke: #5a2400;
-  stroke-width: 0.45;
-}
-
-.pin .pin-pumpkin rect {
-  fill: #6fbf3a;
-  stroke: none;
 }
 
 .pin-rated svg {
@@ -1481,25 +1469,142 @@ html[data-season='halloween'] .leaflet-tile-pane {
   filter: invert(1) hue-rotate(230deg) brightness(0.78) contrast(0.95) saturate(0.55);
 }
 
-html[data-season='halloween'] .pin svg {
-  fill: #6b3fa0;
-  stroke: #1f0d2e;
-}
-
-html[data-season='halloween'] .pin-rated svg {
-  fill: #8a52c7;
-}
-
 html[data-season='halloween'] .pin .pin-tree {
   display: none;
 }
 
-html[data-season='halloween'] .pin .pin-classic {
+html[data-season='halloween'] .pin .pin-jack {
   display: inline;
 }
 
-html[data-season='halloween'] .pin .pin-pumpkin {
-  display: inline;
+.pin .pumpkin {
+  fill: #ff8a1f;
+  stroke: #5a2400;
+  stroke-width: 0.45;
+}
+
+.pin .pumpkin.side {
+  fill: #e8700f;
+}
+
+.pin-rated .pumpkin {
+  fill: #ff9a3a;
+}
+
+.pin .stem,
+.pin .leaf {
+  fill: #5fae34;
+  stroke: #24420f;
+  stroke-width: 0.3;
+}
+
+.pin .vine {
+  fill: none;
+  stroke: #5fae34;
+  stroke-width: 0.45;
+  stroke-linecap: round;
+}
+
+.pin .carve {
+  fill: #3a1600;
+  stroke: none;
+}
+
+.pin .pumpkin-lit .carve {
+  fill: #ffe25a;
+  stroke: #6b2400;
+  stroke-width: 0.3;
+  filter: drop-shadow(0 0 1px #ffb000);
+}
+
+.pin .pumpkin-flicker .carve {
+  animation: flicker 1.3s steps(4) infinite;
+}
+
+.pin .bat,
+.pin .spider,
+.pin .hat {
+  fill: #1c0d26;
+  stroke: #8a52c7;
+  stroke-width: 0.25;
+}
+
+.pin .thread,
+.pin .spider-legs {
+  fill: none;
+  stroke: #e8dff0;
+  stroke-width: 0.2;
+}
+
+.pin .spider-legs {
+  stroke: #1c0d26;
+  stroke-width: 0.35;
+}
+
+.pin .hat-band {
+  fill: none;
+  stroke: #ff8a1f;
+  stroke-width: 0.8;
+}
+
+.pin .wire {
+  fill: none;
+  stroke: #1c0d26;
+  stroke-width: 0.35;
+}
+
+.pin .light.orange { fill: #ff9a2e; }
+.pin .light.purple { fill: #e0b3ff; }
+
+.pin .web {
+  fill: none;
+  stroke: #e8dff0;
+  stroke-width: 0.2;
+  opacity: 0.8;
+}
+
+.pin .ghost path {
+  fill: #f6f2ff;
+  stroke: #8a7aa0;
+  stroke-width: 0.2;
+}
+
+.pin .ghost-eye {
+  fill: #1c0d26;
+}
+
+.pin .candy ellipse,
+.pin .candy path {
+  fill: #ff8a1f;
+  stroke: #5a2400;
+  stroke-width: 0.15;
+}
+
+.pin .candy.purple ellipse,
+.pin .candy.purple path {
+  fill: #a86be0;
+  stroke: #3b1a52;
+}
+
+.pin .fog {
+  fill: #e8dff0;
+  opacity: 0.35;
+}
+
+html[data-season='halloween'] .pin .sparkle {
+  fill: #b8ff7a;
+}
+
+@keyframes flicker {
+  25% { opacity: 0.75; }
+  50% { opacity: 1; }
+  75% { opacity: 0.85; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pin .pumpkin-flicker .carve {
+    animation: none;
+  }
 }
 
 /* ---------- in-app camera ---------- */
