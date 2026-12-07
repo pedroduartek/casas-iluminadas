@@ -29,7 +29,10 @@
     "TURNSTILE_SITE_KEY": "0x4AAAAAAGi-kFvpKIgncpJk",
     // Extra origins allowed to write (comma separated). The worker's own origin is always allowed.
     "ALLOWED_ORIGINS": "",
-    "CONTACT_EMAIL": ""
+    "CONTACT_EMAIL": "",
+    // Cloudflare Access in front of /admin and /api/admin (not secret: the AUD is in every Access token).
+    "ACCESS_TEAM_DOMAIN": "raspy-wind-cefc.cloudflareaccess.com",
+    "ACCESS_AUD": "aeac43c222a45184a8ebca6c80e7498783709ca140d9a3db7a177ffb27030e6c"
   },
   // Secrets (set with `wrangler secret put`): TURNSTILE_SECRET_KEY, HASH_SALT, ADMIN_TOKEN.
   // The old workers.dev address stays up so links shared before the domain keep working.
