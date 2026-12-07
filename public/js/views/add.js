@@ -183,7 +183,7 @@ function renderForm(panel, _navigate, close) {
     field('Nome *', title, 'Um nome simpático. Não escrevas o nome dos moradores.'),
     h('div', { class: 'field' }, h('span', { class: 'field-label', text: 'Local *' }), locationControl),
     field('Descrição', description),
-    h('div', { class: 'field' }, h('span', { class: 'field-label', text: 'Luzes ligadas' }),
+    h('div', { class: 'field' }, h('span', { class: 'field-label', text: 'A que horas ligam e desligam as luzes?' }),
       h('div', { class: 'hours-row' }, h('label', { class: 'hours-part' }, h('span', { text: 'Ligam' }), lightsOn), h('label', { class: 'hours-part' }, h('span', { text: 'Desligam' }), lightsOff)),
       h('span', { class: 'hint', text: 'Ajuda quem quer ir ver. Deixa “Não sei” se não tens a certeza.' })),
     h('div', { class: 'field' }, h('span', { class: 'field-label', text: `Fotos e vídeos (até ${MAX_PHOTOS})` }), photoGrid),
