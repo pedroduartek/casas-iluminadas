@@ -1035,12 +1035,12 @@ describe('link previews', () => {
     expect(res.status).toBe(200);
     const html = await res.text();
     expect(html.match(/<meta property="og:title"/g)).toHaveLength(1);
-    expect(meta(html, 'og:title')).toBe('Casa do Zé &amp; Ana · Casas de Natal');
+    expect(meta(html, 'og:title')).toBe('Casa do Zé &amp; Ana · Casas Iluminadas');
     expect(meta(html, 'og:description')).toContain('★ 4,0 de 5 (1 avaliação)');
     expect(meta(html, 'og:description')).toContain('Rua das Flores 12');
     expect(meta(html, 'og:image')).toMatch(/^https:\/\/casasiluminadas\.com\/photos\/[A-Za-z0-9_-]+\.jpg$/);
     expect(meta(html, 'og:url')).toBe(`https://casasiluminadas.com/casa/${id}`);
-    expect(html).toContain('<title>Casa do Zé &amp; Ana · Casas de Natal</title>');
+    expect(html).toContain('<title>Casa do Zé &amp; Ana · Casas Iluminadas</title>');
     expect(html).toContain('id="map"');
   });
 
@@ -1055,7 +1055,7 @@ describe('link previews', () => {
   it('falls back to the season card for the front page and unknown houses', async () => {
     for (const path of ['/', '/casa/naoexiste123']) {
       const html = await (await call(path, { origin: null })).text();
-      expect(meta(html, 'og:title')).toBe('Casas de Natal: o mapa das casas mais iluminadas');
+      expect(meta(html, 'og:title')).toBe('Casas Iluminadas: o mapa das casas mais iluminadas');
       expect(meta(html, 'og:image')).toBe('https://casasiluminadas.com/icons/og-christmas.jpg');
     }
   });

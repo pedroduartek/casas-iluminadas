@@ -3,7 +3,7 @@ import { storageSet } from './ui.js';
 
 const SEASONS = {
   christmas: {
-    brand: 'Casas de Natal',
+    brand: 'Casas Iluminadas',
     icon: '/icons/icon-christmas.svg',
     name: 'Natal',
     decorations: 'decorações de Natal',
@@ -16,7 +16,7 @@ const SEASONS = {
     themeColor: '#0b1020',
   },
   halloween: {
-    brand: 'Casas Assombradas',
+    brand: 'Casas Iluminadas',
     icon: '/icons/icon-halloween.svg',
     name: 'Halloween',
     decorations: 'decorações de Halloween',

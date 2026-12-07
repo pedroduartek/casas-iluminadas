@@ -8,18 +8,18 @@ const SITE_URL = 'https://casasiluminadas.com';
 
 const SEASON_TEXT: Record<Season, { brand: string; tagline: string; lead: string; image: string; alt: string }> = {
   christmas: {
-    brand: 'Casas de Natal',
+    brand: 'Casas Iluminadas',
     tagline: 'o mapa das casas mais iluminadas',
     lead: 'Descobre as casas mais iluminadas perto de ti, vê as fotos e vai lá ver as luzes ao vivo.',
     image: '/icons/og-christmas.jpg',
-    alt: 'Casas de Natal: o mapa das casas mais iluminadas',
+    alt: 'Casas Iluminadas: o mapa das casas mais iluminadas',
   },
   halloween: {
-    brand: 'Casas Assombradas',
+    brand: 'Casas Iluminadas',
     tagline: 'o mapa das casas mais assustadoras',
     lead: 'Descobre as casas mais assustadoras perto de ti, vê as fotos e vai lá, se tiveres coragem.',
     image: '/icons/og-halloween.jpg',
-    alt: 'Casas Assombradas: o mapa das casas mais assustadoras',
+    alt: 'Casas Iluminadas: o mapa das casas mais assustadoras',
   },
 };
 

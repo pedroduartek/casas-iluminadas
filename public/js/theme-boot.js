@@ -3,9 +3,8 @@ try {
   const saved = JSON.parse(localStorage.getItem('season') || 'null');
   if (saved === 'halloween') {
     document.documentElement.dataset.season = saved;
-    // The page ships with the Christmas name and icon: swap them before anything shows.
+    // The page ships with the Christmas icon: swap it before anything shows.
     document.addEventListener('DOMContentLoaded', () => {
-      document.querySelectorAll('.brand-name').forEach((el) => (el.textContent = 'Casas Assombradas'));
       document.querySelectorAll('.brand-icon').forEach((el) => el.setAttribute('src', '/icons/icon-halloween.svg'));
     });
   } else if (saved === 'christmas') {
