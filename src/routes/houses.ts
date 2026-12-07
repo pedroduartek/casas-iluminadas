@@ -20,7 +20,6 @@ import {
   parseId,
 } from '../validation';
 
-export const MAX_PHOTOS_PER_REQUEST = 5;
 export const MAX_PHOTOS_PER_HOUSE = 40;
 const MAX_PHOTO_BYTES = 3 * 1024 * 1024;
 const MAX_THUMB_BYTES = 400 * 1024;
@@ -263,12 +262,13 @@ async function newToHouse(env: Env, houseId: string, photos: PreparedPhoto[]): P
 async function readPhotos(form: FormData): Promise<PreparedPhoto[]> {
   for (const key of form.keys()) {
     const match = /^(photo|thumb)(\d+)$/.exec(key);
-    if (match && Number(match[2]) >= MAX_PHOTOS_PER_REQUEST) {
-      throw invalid('photos', `Máximo de ${MAX_PHOTOS_PER_REQUEST} fotos de cada vez.`);
+    // No limit per upload beyond the house's own (and the request size): one upload can fill a house.
+    if (match && Number(match[2]) >= MAX_PHOTOS_PER_HOUSE) {
+      throw invalid('photos', `Máximo de ${MAX_PHOTOS_PER_HOUSE} fotos por casa.`);
     }
   }
   const photos: PreparedPhoto[] = [];
-  for (let i = 0; i < MAX_PHOTOS_PER_REQUEST; i++) {
+  for (let i = 0; i < MAX_PHOTOS_PER_HOUSE; i++) {
     const full = form.get(`photo${i}`);
     const thumb = form.get(`thumb${i}`);
     if (full === null && thumb === null) break;

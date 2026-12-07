@@ -176,7 +176,7 @@ function pickPhotos(max) {
     input.addEventListener('change', async () => {
       input.remove();
       const files = [...(input.files ?? [])].slice(0, max);
-      if (input.files && input.files.length > max) toast(`Só podes escolher ${max} de cada vez.`);
+      if (input.files && input.files.length > max) toast(`Só cabem mais ${max} fotos ou vídeos nesta casa.`);
       const photos = [];
       for (const file of files) {
         try {

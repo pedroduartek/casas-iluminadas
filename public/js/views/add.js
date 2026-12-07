@@ -1,14 +1,14 @@
 import { pickMedia, reviewMedia, RULES_TEXT } from '../actions.js';
 import { seasonText } from '../season.js';
 import { api } from '../api.js';
-import { appendPhotos } from '../images.js';
+import { appendPhotos, MAX_PHOTOS_PER_HOUSE, uploadTooBig } from '../images.js';
 import { getMap, locate, refreshHouses } from '../map.js';
 import { getTurnstileToken } from '../turnstile.js';
 import { OFF_OPTIONS, ON_OPTIONS } from '../hours.js';
 import { fill, h, icon, openDialog, toast } from '../ui.js';
 
 const MIN_ZOOM = 16;
-const MAX_PHOTOS = 5;
+const MAX_PHOTOS = MAX_PHOTOS_PER_HOUSE;
 
 // The draft survives opening the map to choose the place, and leaving the page.
 let draft = null;
@@ -186,7 +186,7 @@ function renderForm(panel, _navigate, close) {
     h('div', { class: 'field' }, h('span', { class: 'field-label', text: 'A que horas ligam e desligam as luzes?' }),
       h('div', { class: 'hours-row' }, h('label', { class: 'hours-part' }, h('span', { text: 'Ligam' }), lightsOn), h('label', { class: 'hours-part' }, h('span', { text: 'Desligam' }), lightsOff)),
       h('span', { class: 'hint', text: 'Ajuda quem quer ir ver. Deixa “Não sei” se não tens a certeza.' })),
-    h('div', { class: 'field' }, h('span', { class: 'field-label', text: `Fotos e vídeos (até ${MAX_PHOTOS})` }), photoGrid),
+    h('div', { class: 'field' }, h('span', { class: 'field-label', text: 'Fotos e vídeos' }), photoGrid),
     honeypot,
     h('label', { class: 'consent' }, consent, h('span', { text: RULES_TEXT })),
     submit,
@@ -207,6 +207,10 @@ function renderForm(panel, _navigate, close) {
     }
     if (!consent.checked) {
       toast('Tens de aceitar as regras para publicar.', 'error');
+      return;
+    }
+    if (uploadTooBig(draft.photos)) {
+      toast('Os vídeos são demasiado grandes para enviar de uma vez. Publica com menos e junta o resto depois na página da casa.', 'error');
       return;
     }
     await send(false);

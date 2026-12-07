@@ -201,9 +201,6 @@ describe('houses', () => {
     huge.set('thumb0', new File([bytes(THUMB)], 't.jpg'));
     expect((await call('/api/houses', { form: huge })).status).toBe(400);
 
-    const tooMany = houseForm({}, 1);
-    tooMany.set('photo7', new File([bytes(THUMB)], 'x.jpg'));
-    expect((await call('/api/houses', { form: tooMany })).status).toBe(400);
   });
 
   it('adds photos to an existing house', async () => {
@@ -1154,5 +1151,33 @@ describe('visits', () => {
     expect(await testEnv.DB.prepare(`SELECT COUNT(*) AS n FROM house_views WHERE day < ?1`).bind(day - 1).first('n')).toBe(0);
     expect(await testEnv.DB.prepare(`SELECT value FROM usage_counters WHERE name = ?1`).bind(`views:${day}`).first('value')).toBe(20000);
     expect(await testEnv.DB.prepare(`SELECT COUNT(*) AS n FROM usage_counters WHERE name = ?1`).bind(`views:${day - 3}`).first('n')).toBe(0);
+  });
+});
+
+describe('photo limits', () => {
+  // Same picture with one scan byte changed: a different file to the duplicate check.
+  const variant = (n: number) => {
+    const b = bytes(PHOTO_WITH_EXIF);
+    b[b.length - 10] = n;
+    return b;
+  };
+
+  it('takes more than 5 photos in one upload, up to the house limit', async () => {
+    const form = houseForm();
+    for (let i = 0; i < 7; i++) {
+      form.set(`photo${i}`, new File([variant(i + 1)], `p${i}.jpg`));
+      form.set(`thumb${i}`, new File([bytes(THUMB)], `t${i}.jpg`));
+    }
+    const res = await call('/api/houses', { form });
+    expect(res.status).toBe(201);
+    const id = ((await res.json()) as { id: string }).id;
+    expect((await getHouse(id)).house.photoCount).toBe(7);
+
+    const tooMany = houseForm();
+    tooMany.set('photo40', new File([variant(50)], 'p.jpg'));
+    tooMany.set('thumb40', new File([bytes(THUMB)], 't.jpg'));
+    const refused = await call('/api/houses', { form: tooMany });
+    expect(refused.status).toBe(400);
+    expect(((await refused.json()) as any).error.message).toBe('Máximo de 40 fotos por casa.');
   });
 });

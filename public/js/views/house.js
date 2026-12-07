@@ -1,6 +1,6 @@
 import { navigationLink, pickMedia, reportDialog, reviewMedia, RULES_TEXT, shareHouse } from '../actions.js';
 import { api, photoUrl } from '../api.js';
-import { appendPhotos } from '../images.js';
+import { appendPhotos, MAX_PHOTOS_PER_HOUSE, uploadTooBig } from '../images.js';
 import { focusHouse, upsertHouse } from '../map.js';
 import { lightsText } from '../hours.js';
 import { getTurnstileToken } from '../turnstile.js';
@@ -527,8 +527,18 @@ function commentsBlock(house, comments, reload) {
 }
 
 async function addPhotosFlow(house, reload) {
-  const photos = await pickMedia(5);
+  const room = MAX_PHOTOS_PER_HOUSE - house.photoCount;
+  if (room <= 0) {
+    toast('Esta casa já tem o número máximo de fotos.', 'error');
+    return;
+  }
+  const photos = await pickMedia(room);
   if (photos.length === 0) return;
+  if (uploadTooBig(photos)) {
+    photos.forEach((p) => URL.revokeObjectURL(p.preview));
+    toast('Os vídeos são demasiado grandes para enviar de uma vez. Envia menos de cada vez.', 'error');
+    return;
+  }
   const ok = await reviewMedia(photos, { title: 'Rever antes de publicar', message: RULES_TEXT, confirmLabel: 'Aceito e publico' });
   if (!ok) {
     photos.forEach((p) => URL.revokeObjectURL(p.preview));

@@ -54,6 +54,15 @@ export async function preparePhoto(file) {
   }
 }
 
+/** Same as the server: photos and videos a house can hold, and the size of one upload (server cap 32 MB). */
+export const MAX_PHOTOS_PER_HOUSE = 40;
+const MAX_UPLOAD_BYTES = 30 * 1024 * 1024;
+
+/** True when the items are too big to send in one go (mostly several videos). */
+export function uploadTooBig(photos) {
+  return photos.reduce((sum, p) => sum + p.full.size + p.thumb.size, 0) > MAX_UPLOAD_BYTES;
+}
+
 export function appendPhotos(form, photos) {
   photos.forEach((photo, i) => {
     const name = photo.kind === 'video' ? `video${i}.${photo.mime === 'video/mp4' ? 'mp4' : 'webm'}` : `photo${i}.jpg`;
