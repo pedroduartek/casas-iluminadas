@@ -1,5 +1,6 @@
 import { navigationLink, pickMedia, reportDialog, reviewMedia, RULES_TEXT, shareHouse } from '../actions.js';
 import { api, photoUrl } from '../api.js';
+import { commentAvatar } from '../avatars.js';
 import { appendPhotos, MAX_PHOTOS_PER_HOUSE, uploadTooBig } from '../images.js';
 import { focusHouse, upsertHouse } from '../map.js';
 import { lightsText } from '../hours.js';
@@ -464,6 +465,14 @@ function ratingBlock(house, reload) {
   return block;
 }
 
+/** The comment's character (an elf, or a Halloween figure) and the name the person wrote. */
+function commentAuthor(season, comment) {
+  const { label, svg } = commentAvatar(season, comment.avatar);
+  const avatar = h('span', { class: 'comment-avatar', role: 'img', 'aria-label': label, title: label });
+  avatar.innerHTML = `<svg viewBox="0 0 64 64" aria-hidden="true">${svg}</svg>`; // static markup from avatars.js
+  return h('span', { class: 'comment-author' }, avatar, h('strong', { text: comment.author }));
+}
+
 function commentsBlock(house, comments, reload) {
   const savedName = storageGet('commentName', '');
   const author = h('input', { type: 'text', name: 'author', maxlength: 40, autocomplete: 'nickname', placeholder: 'O teu nome (opcional)', value: savedName });
@@ -513,7 +522,7 @@ function commentsBlock(house, comments, reload) {
             h(
               'li',
               { class: 'comment' },
-              h('div', { class: 'comment-head' }, h('strong', { text: c.author }), h('span', { class: 'muted', text: formatDate(c.createdAt) })),
+              h('div', { class: 'comment-head' }, commentAuthor(house.season, c), h('span', { class: 'muted', text: formatDate(c.createdAt) })),
               h('p', { class: 'comment-body', text: c.body }),
               h('button', {
                 type: 'button',

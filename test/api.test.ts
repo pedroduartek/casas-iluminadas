@@ -302,7 +302,9 @@ describe('comments', () => {
       json: { author: '', body: 'Que bonito, vale mesmo a visita!', turnstileToken: 't' },
     });
     expect(ok.status).toBe(201);
-    expect(((await ok.json()) as any).comment.author).toBe('Anónimo');
+    const created = ((await ok.json()) as any).comment;
+    expect(created.author).toBe('Anónimo');
+    expect(Number.isInteger(created.avatar) && created.avatar >= 0 && created.avatar < 20).toBe(true);
 
     const repeat = await call(`/api/houses/${id}/comments`, { ip, json: { body: 'que   BONITO, vale mesmo a visita!', turnstileToken: 't' } });
     expect(repeat.status).toBe(409);
@@ -312,6 +314,7 @@ describe('comments', () => {
 
     const data = await getHouse(id);
     expect(data.comments).toHaveLength(1);
+    expect(data.comments[0].avatar).toBe(created.avatar);
     expect(data.house.commentCount).toBe(1);
   });
 

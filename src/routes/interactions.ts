@@ -13,6 +13,16 @@ import { assertHoneypotEmpty, assertNoContactSpam, cleanText, invalid, parseId }
 export const MAX_RATINGS_PER_NETWORK = 3;
 /** Short comments ("Lindo!") are common: only longer repeats from one network count as spam. */
 const DEDUPE_MIN_LENGTH = 20;
+/** Each comment shows one of this many characters (elves at Christmas, Halloween figures), drawn when it is saved. */
+export const COMMENT_AVATARS = 20;
+
+function randomAvatar(): number {
+  // 256 is not a multiple of 20: drop the top bytes so every character is equally likely.
+  for (;;) {
+    const b = crypto.getRandomValues(new Uint8Array(1))[0] ?? 255;
+    if (b < 240) return b % COMMENT_AVATARS;
+  }
+}
 const DEVICE_ID = /^[A-Za-z0-9-]{16,64}$/;
 const REPORT_REASONS = new Set(['inappropriate', 'people', 'not_seasonal', 'spam', 'wrong_location', 'other']);
 
@@ -55,14 +65,15 @@ export async function addComment(req: Request, env: Env, rawId: string): Promise
   // Insults, approval mode or a surge: the comment waits for a moderator instead of being refused.
   const hold = needsReview(author, text) || (await mustHoldNewContent(env));
   const id = newId();
+  const avatar = randomAvatar();
   await env.DB.batch([
     env.DB.prepare(
-      `INSERT INTO comments (id, house_id, author, body, body_hash, creator_hash, created_at, status, pending)
-       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)`,
-    ).bind(id, houseId, author, text, bodyHash, ipHash, now, hold ? 'hidden' : 'visible', hold ? 1 : 0),
+      `INSERT INTO comments (id, house_id, author, body, body_hash, creator_hash, created_at, status, pending, avatar)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)`,
+    ).bind(id, houseId, author, text, bodyHash, ipHash, now, hold ? 'hidden' : 'visible', hold ? 1 : 0, avatar),
     refreshHouseStats(env, houseId),
   ]);
-  return json({ comment: { id, author, body: text, createdAt: now }, pending: hold }, 201);
+  return json({ comment: { id, author, body: text, createdAt: now, avatar }, pending: hold }, 201);
 }
 
 export async function rateHouse(req: Request, env: Env, rawId: string): Promise<Response> {

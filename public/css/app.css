@@ -987,6 +987,7 @@ body.picking #map {
 
 .comment-head {
   display: flex;
+  align-items: center;
   justify-content: space-between;
   gap: 10px;
   font-size: 0.9rem;
@@ -994,6 +995,32 @@ body.picking #map {
 
 .comment-head strong {
   overflow-wrap: anywhere;
+}
+
+.comment-author {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.comment-avatar {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: var(--avatar-bg, #f3ead8);
+  overflow: hidden;
+}
+
+.comment-avatar svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+html[data-season='halloween'] .comment-avatar {
+  --avatar-bg: #3a2a4f;
 }
 
 .comment-body {
