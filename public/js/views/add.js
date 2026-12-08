@@ -2,7 +2,7 @@ import { pickMedia, reviewMedia, RULES_TEXT } from '../actions.js';
 import { seasonText } from '../season.js';
 import { api } from '../api.js';
 import { appendPhotos, MAX_PHOTOS_PER_HOUSE, uploadTooBig } from '../images.js';
-import { getMap, locate, refreshHouses } from '../map.js';
+import { getMap, locate, miniMap, placePinIcon, refreshHouses } from '../map.js';
 import { getTurnstileToken } from '../turnstile.js';
 import { OFF_OPTIONS, ON_OPTIONS } from '../hours.js';
 import { fill, h, icon, openDialog, toast } from '../ui.js';
@@ -14,22 +14,31 @@ const MAX_PHOTOS = MAX_PHOTOS_PER_HOUSE;
 let draft = null;
 // Closes the map picker when it is open (set while picking).
 let closePicker = null;
+// The small map that shows the chosen place in the form.
+let shownMap = null;
 
 function freshDraft() {
-  return { location: null, title: '', description: '', lightsOn: '', lightsOff: '', photos: [], consent: false };
+  // place: the address shown for location (null while looking it up); searched: the address result the
+  // map was opened on; searching: the address search is open.
+  return { location: null, place: '', searched: null, searching: false, title: '', description: '', lightsOn: '', lightsOff: '', photos: [], consent: false };
 }
 
 export function renderAdd(panel, { navigate, close }) {
   if (!draft) draft = freshDraft();
   renderForm(panel, navigate, close);
-  return () => closePicker?.();
+  return () => {
+    closePicker?.();
+    shownMap?.remove();
+    shownMap = null;
+  };
 }
 
 /**
- * Shows the map to choose the house's place, starting where the person is (or on the place
- * already chosen). It has its own history entry, so the phone's back button returns to the form.
+ * Shows the map to choose the house's place, with a pin the person taps or drags onto the house.
+ * It starts on the place already chosen, on a searched address (start), or where the person is
+ * (useGps). It has its own history entry, so the phone's back button returns to the form.
  */
-function pickLocation(panel, done) {
+function pickLocation(panel, done, { start = null, useGps = false } = {}) {
   const picker = document.getElementById('picker');
   const map = getMap();
   const hint = document.getElementById('picker-hint');
@@ -51,30 +60,56 @@ function pickLocation(panel, done) {
   const resize = new ResizeObserver(fit);
   resize.observe(bar);
 
+  const first = draft.location ?? start;
+  if (first) map.setView([first.lat, first.lng], 18, { animate: false });
+  const pin = L.marker(first ? [first.lat, first.lng] : map.getCenter(), {
+    icon: placePinIcon(),
+    draggable: true,
+    autoPan: true,
+    keyboard: false,
+    zIndexOffset: 1000,
+  }).addTo(map);
+  // Once the person has put the pin somewhere, a late GPS fix no longer moves it.
+  let placed = !!first;
+
   const update = () => {
     const precise = map.getZoom() >= MIN_ZOOM;
     hint.textContent = precise
-      ? 'Move o mapa até o marcador ficar em cima da casa.'
-      : 'Aproxima o mapa até veres a rua da casa.';
+      ? 'Toca na casa no mapa para pôr o marcador em cima dela. Também o podes arrastar.'
+      : 'Aproxima o mapa até veres a rua da casa, ou toca perto dela.';
     confirm.textContent = precise ? 'Confirmar local' : 'Aproximar';
+  };
+  const onTap = (event) => {
+    placed = true;
+    pin.setLatLng(event.latlng);
+    // Far out, a tap also zooms in on that spot so the next tap can hit the house itself.
+    if (map.getZoom() < MIN_ZOOM) map.flyTo(event.latlng, Math.min(18, Math.max(MIN_ZOOM, map.getZoom() + 3)), { duration: 0.6 });
+  };
+  const onDrag = () => {
+    placed = true;
   };
   const onConfirm = () => {
     if (map.getZoom() < MIN_ZOOM) {
-      map.setZoom(Math.max(MIN_ZOOM, map.getZoom() + 3));
+      map.setView(pin.getLatLng(), Math.max(MIN_ZOOM, map.getZoom() + 3));
       return;
     }
-    const c = map.getCenter();
-    draft.location = { lat: c.lat, lng: c.lng };
+    const p = pin.getLatLng();
+    draft.location = { lat: p.lat, lng: p.lng };
     done();
   };
 
   confirm.addEventListener('click', onConfirm);
   cancel.addEventListener('click', done);
   map.on('zoomend', update);
+  map.on('click', onTap);
+  pin.on('dragend', onDrag);
   update();
-  if (draft.location) map.setView([draft.location.lat, draft.location.lng], 18, { animate: false });
-  // Most houses are registered on the spot: start zoomed in on where the person is.
-  else locate({ zoom: 18, quiet: true });
+  if (!first) {
+    // "Estou à porta da casa" explains a blocked location; otherwise ask quietly.
+    locate({ zoom: 18, quiet: !useGps }).then((here) => {
+      if (here && !placed && closePicker) pin.setLatLng([here.lat, here.lng]);
+    });
+  }
 
   closePicker = () => {
     closePicker = null;
@@ -85,7 +120,92 @@ function pickLocation(panel, done) {
     confirm.removeEventListener('click', onConfirm);
     cancel.removeEventListener('click', done);
     map.off('zoomend', update);
+    map.off('click', onTap);
+    pin.remove();
   };
+}
+
+/** "Rua X, Localidade" for the chosen place: the searched address when the pin stayed on it. */
+async function describeLocation() {
+  const point = draft.location;
+  if (!point) return;
+  const searched = draft.searched;
+  if (searched && searched.lat === point.lat && searched.lng === point.lng) {
+    draft.place = searched.label;
+  } else {
+    draft.place = null;
+    try {
+      const { place } = await api.place(point);
+      if (draft?.location !== point) return; // changed again meanwhile
+      draft.place = place || '';
+    } catch {
+      if (draft?.location !== point) return;
+      draft.place = '';
+    }
+  }
+  const line = document.getElementById('location-place');
+  if (line) line.textContent = placeText();
+}
+
+function placeText() {
+  if (draft.place === null) return 'A procurar a morada…';
+  return draft.place || 'Local marcado no mapa';
+}
+
+/** The address search shown in the form: results open the map on that spot. */
+function addressSearch(onPick, onMap) {
+  const input = h('input', {
+    type: 'search',
+    id: 'address-query',
+    enterkeyhint: 'search',
+    autocomplete: 'street-address',
+    maxlength: 120,
+    placeholder: 'Ex.: Rua da Juventude 12, Fernão Ferro',
+  });
+  const go = h('button', { type: 'button', class: 'button primary', text: 'Procurar' });
+  const results = h('div', { class: 'address-results', 'aria-live': 'polite' });
+  const run = async () => {
+    const query = input.value.trim();
+    if (query.length < 3) {
+      toast('Escreve a rua e a localidade.', 'error');
+      input.focus();
+      return;
+    }
+    go.disabled = true;
+    fill(results, h('p', { class: 'muted', text: 'A procurar…' }));
+    try {
+      const { results: found } = await api.places(query);
+      fill(
+        results,
+        found.length
+          ? h('p', { class: 'hint', text: 'Escolhe a morada certa:' })
+          : h('p', { class: 'muted', text: 'Não encontrámos essa morada. Tenta só a rua e a localidade, ou escolhe no mapa.' }),
+        found.map((place) =>
+          h('button', { type: 'button', class: 'address-result', onclick: () => onPick(place) }, icon('pin'), h('span', { text: place.label })),
+        ),
+      );
+    } catch (err) {
+      fill(results, h('p', { class: 'muted', text: err.message }));
+    } finally {
+      go.disabled = false;
+    }
+  };
+  go.addEventListener('click', run);
+  // Inside the form, Enter would submit the house: search instead.
+  input.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      run();
+    }
+  });
+  return h(
+    'div',
+    { class: 'address-search' },
+    h('label', { class: 'sr-only', for: 'address-query', text: 'Morada da casa' }),
+    h('div', { class: 'address-row' }, input, go),
+    results,
+    h('button', { type: 'button', class: 'link-button', text: 'Não encontro, prefiro escolher no mapa', onclick: onMap }),
+  );
 }
 
 function renderForm(panel, _navigate, close) {
@@ -162,19 +282,51 @@ function renderForm(panel, _navigate, close) {
   renderPhotos();
 
   // Opening the map adds a history entry; going back (button or phone) redraws this form.
-  const openMap = () => {
+  const openMap = (options) => {
     sync();
-    pickLocation(panel, () => history.back());
+    const before = draft.location;
+    pickLocation(panel, () => {
+      if (draft.location !== before) describeLocation();
+      history.back();
+    }, options);
   };
-  const locationControl = draft.location
-    ? h(
+  const startSearch = () => {
+    sync();
+    draft.searching = true;
+    renderForm(panel, _navigate, close);
+    document.getElementById('address-query')?.focus();
+  };
+  const pickSearched = (place) => {
+    draft.searched = place;
+    // The pin starts exactly on the result: kept there, its label is the address shown.
+    openMap({ start: { lat: place.lat, lng: place.lng } });
+  };
+  const mapBox = h('div', { class: 'location-map', 'aria-hidden': 'true' });
+  let locationControl;
+  if (draft.location) {
+    locationControl = h(
+      'div',
+      { class: 'location-card' },
+      h(
         'div',
         { class: 'location-line' },
         icon('pin'),
-        h('span', { text: 'Local marcado no mapa' }),
-        h('button', { type: 'button', class: 'link-button', text: 'Alterar', onclick: openMap }),
-      )
-    : h('button', { type: 'button', class: 'button secondary block-button', onclick: openMap }, icon('pin'), 'Escolher no mapa');
+        h('span', { id: 'location-place', text: placeText() }),
+        h('button', { type: 'button', class: 'link-button', text: 'Alterar', onclick: () => openMap() }),
+      ),
+      mapBox,
+      h('p', { class: 'hint', text: 'Confirma que o marcador está em cima da casa certa.' }),
+    );
+  } else if (draft.searching) {
+    locationControl = addressSearch(pickSearched, () => openMap());
+  } else {
+    locationControl = h(
+      'div',
+      { class: 'button-column' },
+      h('button', { type: 'button', class: 'button secondary block-button', onclick: () => openMap({ useGps: true }) }, icon('locate'), 'Estou à porta da casa'),
+      h('button', { type: 'button', class: 'button secondary block-button', onclick: startSearch }, icon('search'), 'Procurar pela morada'),
+    );
+  }
 
   const form = h(
     'form',
@@ -201,8 +353,8 @@ function renderForm(panel, _navigate, close) {
       return;
     }
     if (!draft.location) {
-      toast('Escolhe no mapa onde fica a casa.', 'error');
-      openMap();
+      toast('Diz-nos onde fica a casa: estás à porta dela, ou procura pela morada.', 'error');
+      panel.querySelector('.button-column button, #address-query')?.focus();
       return;
     }
     if (!consent.checked) {
@@ -262,7 +414,14 @@ function renderForm(panel, _navigate, close) {
     }
   }
 
+  shownMap?.remove();
+  shownMap = null;
   fill(panel, form);
+  if (draft.location) {
+    shownMap = miniMap(mapBox, draft.location);
+    // The form may only now have its final size.
+    requestAnimationFrame(() => shownMap?.invalidateSize());
+  }
 }
 
 function duplicateDialog(existing) {

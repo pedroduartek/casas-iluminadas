@@ -432,23 +432,23 @@ svg {
 
 /* ---------- location picker ---------- */
 
-.picker-pin {
-  position: fixed;
-  z-index: 900;
-  left: 50%;
-  /* The middle of the map, which ends at the top of the confirm bar. */
-  top: calc((var(--topbar) + var(--safe-top) + 100vh - var(--nav) - var(--safe-bottom) - var(--picker-h, 0px)) / 2);
-  width: 48px;
-  height: 48px;
-  transform: translate(-50%, -100%);
-  pointer-events: none;
+/* The new house's pin (Leaflet marker): its tip is the point. Tapped or dragged while picking. */
+.place-pin {
   color: var(--red);
   filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.6));
+  cursor: grab;
 }
 
-.picker-pin svg {
+.place-pin svg {
+  display: block;
   width: 48px;
   height: 48px;
+  fill: currentColor;
+}
+
+.place-pin.leaflet-drag-target,
+.place-pin:active {
+  cursor: grabbing;
 }
 
 /* Docked under the map, not over it: the map shrinks to the space above (body.picking #map). */
@@ -626,6 +626,84 @@ body.picking #map {
 
 .location-line .link-button {
   margin-left: auto;
+}
+
+.location-line .icon {
+  flex: none;
+  color: var(--red);
+}
+
+.location-card .location-line {
+  margin: 0;
+  border-radius: 10px 10px 0 0;
+  font-weight: 600;
+}
+
+.location-map {
+  height: 150px;
+  border-radius: 0 0 10px 10px;
+  border: 1px solid var(--line);
+  border-top: none;
+  overflow: hidden;
+}
+
+.location-card .hint {
+  margin-top: 6px;
+}
+
+.address-search {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.address-row {
+  display: flex;
+  gap: 8px;
+}
+
+.address-row input {
+  flex: 1;
+  min-width: 0;
+}
+
+.address-results {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.address-results:empty {
+  display: none;
+}
+
+.address-results p {
+  margin: 0;
+}
+
+.address-result {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 48px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.address-result .icon {
+  flex: none;
+  color: var(--red);
+}
+
+.address-search .link-button {
+  align-self: flex-start;
 }
 
 .description {
@@ -1025,6 +1103,7 @@ body.picking #map {
 }
 
 input[type='text'],
+input[type='search'],
 select,
 textarea {
   width: 100%;

@@ -67,6 +67,18 @@ beforeEach(() => {
       if (geocoderDown) throw new Error('timeout');
       return Response.json({ address: { road: 'Rua João Vilarett', village: 'Fernão Ferro', city: 'Seixal' } });
     }
+    if (url.startsWith('https://geo.test/search?')) {
+      geocoderCalls++;
+      if (geocoderDown) throw new Error('timeout');
+      const q = new URL(url).searchParams;
+      expect(q.get('countrycodes')).toBe('pt');
+      return Response.json([
+        { lat: '38.5701', lon: '-9.1102', address: { road: 'Rua da Juventude', house_number: '12', village: 'Fernão Ferro' } },
+        { lat: '38.5702', lon: '-9.1103', address: { road: 'Rua da Juventude', house_number: '12', village: 'Fernão Ferro' } },
+        { lat: '38.6', lon: '-9.2', display_name: 'Seixal, Setúbal, Portugal, 2840' },
+        { lat: 'x', lon: '-9.2', address: { road: 'Sem coordenadas' } },
+      ]);
+    }
     if (url === `https://${TEAM}/cdn-cgi/access/certs`) return Response.json({ keys: [{ kid: 'k1', kty: 'RSA', n: accessJwk.n, e: accessJwk.e }] });
     throw new Error(`unexpected outbound fetch: ${url}`);
   });
@@ -1080,6 +1092,25 @@ describe('address, lights and repeated photos', () => {
     const down = await call('/api/houses', { form: houseForm({ address: '' }), envOverride: geo });
     expect(down.status).toBe(201);
     expect((await getHouse(((await down.json()) as { id: string }).id)).house.address).toBe('');
+  });
+
+  it('searches addresses and names the chosen point', async () => {
+    const found = await call('/api/places?q=Rua%20da%20Juventude%2012', { method: 'GET', envOverride: geo });
+    expect(found.status).toBe(200);
+    expect(((await found.json()) as any).results).toEqual([
+      { label: 'Rua da Juventude 12, Fernão Ferro', lat: 38.5701, lng: -9.1102 },
+      { label: 'Seixal, Setúbal, Portugal', lat: 38.6, lng: -9.2 },
+    ]);
+
+    expect((await call('/api/places?q=ab', { method: 'GET', envOverride: geo })).status).toBe(400);
+
+    const place = await call('/api/place?lat=38.57&lng=-9.11', { method: 'GET', envOverride: geo });
+    expect(((await place.json()) as any).place).toBe('Rua João Vilarett, Fernão Ferro');
+    expect((await call('/api/place?lat=99&lng=-9.11', { method: 'GET', envOverride: geo })).status).toBe(400);
+
+    geocoderDown = true;
+    expect((await call('/api/places?q=Fernão Ferro', { method: 'GET', envOverride: geo })).status).toBe(503);
+    expect(((await (await call('/api/place?lat=38.57&lng=-9.11', { method: 'GET', envOverride: geo })).json()) as any).place).toBe('');
   });
 
   it('formats places and lights', () => {

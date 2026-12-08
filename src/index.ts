@@ -21,6 +21,7 @@ import { getSettings } from './settings';
 import { isSharePage, sharePage } from './share';
 import { addPhotos, createHouse, featuredHouses, getHouse, listHouses, servePhoto } from './routes/houses';
 import { addComment, rateHouse, report } from './routes/interactions';
+import { describePlace, findPlaces } from './routes/places';
 import { nowSeconds } from './util';
 import { cleanViews, countView } from './views';
 
@@ -50,6 +51,8 @@ const routes: Route[] = [
   },
   { method: 'GET', pattern: /^\/api\/houses$/, handler: (req, env) => listHouses(req, env) },
   { method: 'GET', pattern: /^\/api\/featured$/, handler: (_req, env) => featuredHouses(env) },
+  { method: 'GET', pattern: /^\/api\/places$/, handler: (req, env) => findPlaces(req, env) },
+  { method: 'GET', pattern: /^\/api\/place$/, handler: (req, env) => describePlace(req, env) },
   { method: 'POST', pattern: /^\/api\/houses$/, handler: (req, env) => createHouse(req, env), write: true },
   { method: 'GET', pattern: new RegExp(`^/api/houses/${ID}$`), handler: (_req, env, [id]) => getHouse(env, id!) },
   {

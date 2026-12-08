@@ -54,6 +54,13 @@ export const LIMITS = {
     { limit: 40, windowSeconds: 3600 },
     { limit: 200, windowSeconds: 86400 },
   ],
+  // Address search and street names while choosing a house's place.
+  geocode: [
+    { limit: 30, windowSeconds: 600 },
+    { limit: 150, windowSeconds: 86400 },
+  ],
+  // All visitors together: the public OpenStreetMap service allows about one request a second.
+  geocodeAll: [{ limit: 50, windowSeconds: 60 }],
   report: [
     { limit: 15, windowSeconds: 3600 },
     { limit: 50, windowSeconds: 86400 },

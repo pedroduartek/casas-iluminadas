@@ -47,6 +47,8 @@ export const api = {
   view: (id) => postJson(`/api/houses/${encodeURIComponent(id)}/view`, {}),
   rate: (id, data) => postJson(`/api/houses/${encodeURIComponent(id)}/rating`, data),
   report: (data) => postJson('/api/reports', data),
+  places: (query) => request(`/api/places?q=${encodeURIComponent(query)}`),
+  place: (point) => request(`/api/place?lat=${point.lat.toFixed(6)}&lng=${point.lng.toFixed(6)}`),
 };
 
 const EXTENSION = { 'image/jpeg': '.jpg', 'video/mp4': '.mp4', 'video/webm': '.webm' };

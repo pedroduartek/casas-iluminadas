@@ -63,6 +63,31 @@ export function initMap(openHouse) {
   locate({ quiet: true, zoom: 14, fly: () => ['/', '/mapa', '/lista'].includes(location.pathname) });
 }
 
+const PIN_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a7 7 0 0 0-7 7c0 5.25 7 13 7 13s7-7.75 7-13a7 7 0 0 0-7-7Zm0 9.5a2.5 2.5 0 1 1 0-5 2.5 2.5 0 0 1 0 5Z"/></svg>';
+
+/** The red pin that marks where a new house is: its point is the tip. */
+export function placePinIcon() {
+  return L.divIcon({ className: 'place-pin', html: PIN_SVG, iconSize: [48, 48], iconAnchor: [24, 46] });
+}
+
+/** A small map that only shows a point (no dragging or zooming), to confirm a chosen place. */
+export function miniMap(el, point) {
+  const mini = L.map(el, {
+    zoomControl: false,
+    dragging: false,
+    touchZoom: false,
+    doubleClickZoom: false,
+    scrollWheelZoom: false,
+    boxZoom: false,
+    keyboard: false,
+    tap: false,
+  }).setView([point.lat, point.lng], 17);
+  mini.attributionControl.setPrefix(false);
+  L.tileLayer(TILE_URL, { maxZoom: 19, attribution: ATTRIBUTION }).addTo(mini);
+  L.marker([point.lat, point.lng], { icon: placePinIcon(), interactive: false, keyboard: false }).addTo(mini);
+  return mini;
+}
+
 export function getMap() {
   return map;
 }
