@@ -11,14 +11,14 @@ const SEASON_TEXT: Record<Season, { brand: string; tagline: string; lead: string
     brand: 'Casas Iluminadas',
     tagline: 'o mapa das casas mais iluminadas',
     lead: 'Descobre as casas mais iluminadas perto de ti, vê as fotos e vai lá ver as luzes ao vivo.',
-    image: '/icons/og-christmas.jpg',
+    image: '/icons/og-christmas-2.jpg',
     alt: 'Casas Iluminadas: o mapa das casas mais iluminadas',
   },
   halloween: {
     brand: 'Casas Iluminadas',
     tagline: 'o mapa das casas mais assustadoras',
     lead: 'Descobre as casas mais assustadoras perto de ti, vê as fotos e vai lá, se tiveres coragem.',
-    image: '/icons/og-halloween.jpg',
+    image: '/icons/og-halloween-2.jpg',
     alt: 'Casas Iluminadas: o mapa das casas mais assustadoras',
   },
 };

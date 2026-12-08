@@ -1071,7 +1071,7 @@ describe('link previews', () => {
     for (const path of ['/', '/casa/naoexiste123']) {
       const html = await (await call(path, { origin: null })).text();
       expect(meta(html, 'og:title')).toBe('Casas Iluminadas: o mapa das casas mais iluminadas');
-      expect(meta(html, 'og:image')).toBe('https://casasiluminadas.com/icons/og-christmas.jpg');
+      expect(meta(html, 'og:image')).toBe('https://casasiluminadas.com/icons/og-christmas-2.jpg');
     }
   });
 });
