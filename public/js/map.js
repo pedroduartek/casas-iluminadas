@@ -46,6 +46,8 @@ export function initMap(openHouse) {
   cluster = L.markerClusterGroup({
     showCoverageOnHover: false,
     maxClusterRadius: 50,
+    // Grouping is off for now: every house shows on its own. Remove this line to group again.
+    disableClusteringAtZoom: 0,
     iconCreateFunction: (c) =>
       L.divIcon({
         className: 'cluster',
