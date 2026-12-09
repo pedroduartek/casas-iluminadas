@@ -2153,23 +2153,6 @@ html[data-season='halloween'] .pin .sparkle {
   text-align: center;
 }
 
-/* ---------- top bar actions ---------- */
-
-.topbar-actions {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-
-#fullscreen-button .fullscreen-exit,
-#fullscreen-button.on .fullscreen-enter {
-  display: none;
-}
-
-#fullscreen-button.on .fullscreen-exit {
-  display: block;
-}
-
 /* ---------- postcard look: serif titles, gold and deep red ---------- */
 
 :root {
@@ -2421,10 +2404,6 @@ body.animated {
 
 body:not([data-view='home']) {
   --topbar: 66px;
-}
-
-.topbar-actions {
-  margin-left: auto;
 }
 
 /* The title slides from the left (front page) to the middle (everywhere else). */
