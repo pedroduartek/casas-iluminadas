@@ -181,6 +181,33 @@ export async function rateHouse(req: Request, env: Env, rawId: string): Promise<
   });
 }
 
+/** Removes this device's rating of a house (the same key that allows one rating per device), and recomputes the average. */
+export async function removeRating(req: Request, env: Env, rawId: string): Promise<Response> {
+  const houseId = parseId(rawId);
+  const body = await readJson(req);
+  if (typeof body.deviceId !== 'string' || !DEVICE_ID.test(body.deviceId)) {
+    throw invalid('deviceId', 'Pedido inválido.');
+  }
+  await requireActiveHouse(env, houseId);
+  const ipHash = await privateHash(env, 'ip', clientNetwork(req));
+  await rateLimit(env, 'rating', ipHash, LIMITS.rating);
+
+  const voterHash = await privateHash(env, 'device', body.deviceId);
+  const [deleted] = await env.DB.batch([
+    env.DB.prepare(`DELETE FROM ratings WHERE house_id = ?1 AND voter_hash = ?2`).bind(houseId, voterHash),
+    refreshHouseStats(env, houseId),
+  ]);
+  const row = await env.DB.prepare(`SELECT rating_sum, rating_count FROM houses WHERE id = ?1`)
+    .bind(houseId)
+    .first<{ rating_sum: number; rating_count: number }>();
+  const count = row?.rating_count ?? 0;
+  return json({
+    removed: (deleted?.meta.changes ?? 0) > 0,
+    rating: count > 0 ? Math.round(((row?.rating_sum ?? 0) / count) * 10) / 10 : null,
+    ratingCount: count,
+  });
+}
+
 export async function report(req: Request, env: Env): Promise<Response> {
   const body = await readJson(req);
   const targetType = parseTargetType(body.type);

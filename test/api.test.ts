@@ -408,6 +408,26 @@ describe('ratings', () => {
     expect(await res.json()).toMatchObject({ rating: 4.5, ratingCount: 2 });
   });
 
+  it('lets a device remove only its own rating, and rate again', async () => {
+    const id = await createHouse();
+    const mine = 'device-cccccccccccccccc';
+    const rate = (deviceId: string, stars: number) => call(`/api/houses/${id}/rating`, { json: { stars, deviceId, turnstileToken: 't' } });
+    const remove = (deviceId: string) => call(`/api/houses/${id}/rating/remove`, { json: { deviceId } });
+    await rate(mine, 1);
+    await rate('device-dddddddddddddddd', 5);
+
+    let res = await remove(mine);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ removed: true, rating: 5, ratingCount: 1 });
+    expect((await getHouse(id)).house).toMatchObject({ rating: 5, ratingCount: 1 });
+
+    res = await remove(mine);
+    expect(await res.json()).toMatchObject({ removed: false, ratingCount: 1 });
+    expect((await remove('x')).status).toBe(400);
+
+    expect(await (await rate(mine, 3)).json()).toMatchObject({ rating: 4, ratingCount: 2 });
+  });
+
   it('rejects invalid stars and device ids', async () => {
     const id = await createHouse();
     for (const stars of [0, 6, 2.5, '5']) {

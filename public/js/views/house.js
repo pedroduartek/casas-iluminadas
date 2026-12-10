@@ -5,7 +5,7 @@ import { appendPhotos, MAX_PHOTOS_PER_HOUSE, uploadTooBig } from '../images.js';
 import { focusHouse, upsertHouse } from '../map.js';
 import { lightsText } from '../hours.js';
 import { getTurnstileToken } from '../turnstile.js';
-import { fill, formatDate, h, icon, starsRow, storageGet, storageSet, toast } from '../ui.js';
+import { confirmDialog, fill, formatDate, h, icon, starsRow, storageGet, storageSet, toast } from '../ui.js';
 
 function deviceId() {
   let id = storageGet('deviceId', null);
@@ -460,6 +460,37 @@ function ratingBlock(house, reload) {
       }),
     ),
     saving,
+    mine
+      ? h('button', {
+          type: 'button',
+          class: 'link-button small',
+          text: 'Remover a minha avaliação',
+          onclick: async (event) => {
+            const ok = await confirmDialog({
+              title: 'Remover a avaliação?',
+              message: 'A tua avaliação deixa de contar para a média desta casa. Podes voltar a avaliar quando quiseres.',
+              confirmLabel: 'Remover',
+              danger: true,
+            });
+            if (!ok) return;
+            const link = event.target;
+            link.disabled = true;
+            buttons.forEach((b) => (b.disabled = true));
+            try {
+              await api.removeRating(house.id, { deviceId: deviceId() });
+              const ratings = storageGet('myRatings', {});
+              delete ratings[house.id];
+              storageSet('myRatings', ratings);
+              await reload();
+              toast('A tua avaliação foi removida.');
+            } catch (err) {
+              link.disabled = false;
+              buttons.forEach((b) => (b.disabled = false));
+              toast(err.message, 'error');
+            }
+          },
+        })
+      : null,
   );
   setActive(mine);
   return block;

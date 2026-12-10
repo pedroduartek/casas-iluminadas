@@ -23,7 +23,7 @@ import {
 import { getSettings } from './settings';
 import { isSharePage, sharePage } from './share';
 import { addPhotos, createHouse, featuredHouses, getHouse, listHouses, servePhoto } from './routes/houses';
-import { addAdminComment, addComment, rateHouse, report } from './routes/interactions';
+import { addAdminComment, addComment, rateHouse, removeRating, report } from './routes/interactions';
 import { describePlace, findPlaces } from './routes/places';
 import { nowSeconds } from './util';
 import { cleanViews, countView } from './views';
@@ -74,6 +74,12 @@ const routes: Route[] = [
     method: 'POST',
     pattern: new RegExp(`^/api/houses/${ID}/rating$`),
     handler: (req, env, [id]) => rateHouse(req, env, id!),
+    write: true,
+  },
+  {
+    method: 'POST',
+    pattern: new RegExp(`^/api/houses/${ID}/rating/remove$`),
+    handler: (req, env, [id]) => removeRating(req, env, id!),
     write: true,
   },
   {
