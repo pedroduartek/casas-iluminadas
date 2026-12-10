@@ -419,6 +419,39 @@ function ratingBlock(house, reload) {
   const setActive = (value) => buttons.forEach((b, i) => b.classList.toggle('on', i < value));
   // Shown from the tap until the saved rating is back on screen.
   const saving = h('p', { class: 'rate-saving', role: 'status', hidden: true }, h('span', { class: 'spinner' }), 'A guardar a avaliação…');
+  const removeButton = h(
+    'button',
+    {
+      type: 'button',
+      class: 'rate-remove',
+      'aria-label': 'Remover a minha avaliação',
+      title: 'Remover a minha avaliação',
+      onclick: async () => {
+        const ok = await confirmDialog({
+          title: 'Remover a avaliação?',
+          message: 'A tua avaliação deixa de contar para a média desta casa. Podes voltar a avaliar quando quiseres.',
+          confirmLabel: 'Remover',
+          danger: true,
+        });
+        if (!ok) return;
+        removeButton.disabled = true;
+        buttons.forEach((b) => (b.disabled = true));
+        try {
+          await api.removeRating(house.id, { deviceId: deviceId() });
+          const ratings = storageGet('myRatings', {});
+          delete ratings[house.id];
+          storageSet('myRatings', ratings);
+          await reload();
+          toast('A tua avaliação foi removida.');
+        } catch (err) {
+          removeButton.disabled = false;
+          buttons.forEach((b) => (b.disabled = false));
+          toast(err.message, 'error');
+        }
+      },
+    },
+    icon('trash'),
+  );
   const block = h(
     'section',
     { class: 'block' },
@@ -458,39 +491,9 @@ function ratingBlock(house, reload) {
         buttons.push(button);
         return button;
       }),
+      mine ? removeButton : null,
     ),
     saving,
-    mine
-      ? h('button', {
-          type: 'button',
-          class: 'link-button small',
-          text: 'Remover a minha avaliação',
-          onclick: async (event) => {
-            const ok = await confirmDialog({
-              title: 'Remover a avaliação?',
-              message: 'A tua avaliação deixa de contar para a média desta casa. Podes voltar a avaliar quando quiseres.',
-              confirmLabel: 'Remover',
-              danger: true,
-            });
-            if (!ok) return;
-            const link = event.target;
-            link.disabled = true;
-            buttons.forEach((b) => (b.disabled = true));
-            try {
-              await api.removeRating(house.id, { deviceId: deviceId() });
-              const ratings = storageGet('myRatings', {});
-              delete ratings[house.id];
-              storageSet('myRatings', ratings);
-              await reload();
-              toast('A tua avaliação foi removida.');
-            } catch (err) {
-              link.disabled = false;
-              buttons.forEach((b) => (b.disabled = false));
-              toast(err.message, 'error');
-            }
-          },
-        })
-      : null,
   );
   setActive(mine);
   return block;

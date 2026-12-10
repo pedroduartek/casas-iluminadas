@@ -942,6 +942,12 @@ body.picking #map {
   gap: 6px;
 }
 
+/* On very narrow phones (320 px) the stars and the remove button narrow a little instead of overflowing. */
+.rate-buttons > button {
+  flex: 0 1 48px;
+  min-width: 0;
+}
+
 .rate-button {
   display: grid;
   place-items: center;
@@ -963,6 +969,32 @@ body.picking #map {
 .rate-button.on {
   color: var(--gold);
   border-color: var(--gold);
+}
+
+/* Removes your own rating: same size as the stars, set a little apart so it is not taken for a sixth star. */
+.rate-remove {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  margin-left: 6px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.rate-remove svg {
+  width: 24px;
+  height: 24px;
+}
+
+.rate-remove:hover,
+.rate-remove:focus-visible {
+  color: #ef5350;
+  border-color: #ef5350;
 }
 
 /* ---------- gallery and viewer ---------- */
