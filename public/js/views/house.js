@@ -1,6 +1,6 @@
 import { navigationLink, pickMedia, reportDialog, reviewMedia, RULES_TEXT, shareHouse } from '../actions.js';
 import { api, photoUrl } from '../api.js';
-import { commentAvatar } from '../avatars.js';
+import { adminAvatar, commentAvatar } from '../avatars.js';
 import { appendPhotos, MAX_PHOTOS_PER_HOUSE, uploadTooBig } from '../images.js';
 import { focusHouse, upsertHouse } from '../map.js';
 import { lightsText } from '../hours.js';
@@ -467,10 +467,15 @@ function ratingBlock(house, reload) {
 
 /** The comment's character (an elf, or a Halloween figure) and the name the person wrote. */
 function commentAuthor(season, comment) {
-  const { label, svg } = commentAvatar(season, comment.avatar);
-  const avatar = h('span', { class: 'comment-avatar', role: 'img', 'aria-label': label, title: label });
+  const { label, svg } = comment.admin ? adminAvatar(season) : commentAvatar(season, comment.avatar);
+  const avatar = h('span', { class: comment.admin ? 'comment-avatar is-admin' : 'comment-avatar', role: 'img', 'aria-label': label, title: label });
   avatar.innerHTML = `<svg viewBox="0 0 64 64" aria-hidden="true">${svg}</svg>`; // static markup from avatars.js
-  return h('span', { class: 'comment-author' }, avatar, h('strong', { text: comment.author }));
+  return h(
+    'span',
+    { class: 'comment-author' },
+    avatar,
+    h('strong', { class: comment.admin ? 'comment-admin-name' : null, text: comment.author }),
+  );
 }
 
 function commentsBlock(house, comments, reload) {
@@ -524,11 +529,13 @@ function commentsBlock(house, comments, reload) {
               { class: 'comment' },
               h('div', { class: 'comment-head' }, commentAuthor(house.season, c), h('span', { class: 'muted', text: formatDate(c.createdAt) })),
               h('p', { class: 'comment-body', text: c.body }),
-              h('button', {
-                type: 'button',
-                class: 'link-button small',
-                onclick: () => reportDialog('comment', c.id, house.season).then((ok) => ok && reload()),
-              }, icon('flag'), 'Denunciar'),
+              c.admin
+                ? null
+                : h('button', {
+                    type: 'button',
+                    class: 'link-button small',
+                    onclick: () => reportDialog('comment', c.id, house.season).then((ok) => ok && reload()),
+                  }, icon('flag'), 'Denunciar'),
             ),
           ),
         ),

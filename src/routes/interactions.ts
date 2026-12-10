@@ -1,6 +1,15 @@
 import type { Env } from '../env';
 import { HttpError, json, readJson } from '../http';
-import { EXTRA_REPORTS_FOR_HOUSE, MAX_REPORTER_STRIKES, STRIKE_EXPIRY_SECONDS, mustHoldNewContent, needsReview, RATING_BURST_PER_HOUR } from '../abuse';
+import {
+  EXTRA_REPORTS_FOR_HOUSE,
+  MAX_REPORTER_STRIKES,
+  STRIKE_EXPIRY_SECONDS,
+  mustHoldNewContent,
+  needsReview,
+  normalizeForFilter,
+  RATING_BURST_PER_HOUR,
+} from '../abuse';
+import { logAdmin } from '../settings';
 import { LIMITS, rateLimit } from '../ratelimit';
 import { assertNotBlocked, getSettings } from '../settings';
 import { refreshHouseStats } from '../stats';
@@ -23,6 +32,17 @@ function randomAvatar(): number {
     if (b < 240) return b % COMMENT_AVATARS;
   }
 }
+/** The name shown on the admin's comments. Visitors cannot use it or anything that reads like it. */
+export const ADMIN_AUTHOR = 'Admin';
+/** Stands in for the network hash on admin comments, so they are never counted as a visitor's network. */
+export const ADMIN_CREATOR = 'admin';
+/** Matched on the name without accents, letter swaps, spaces or punctuation, so "A.d.m.1.n" counts too. */
+const RESERVED_NAME = /admin|moderador/;
+
+export function isReservedAuthor(name: string): boolean {
+  return RESERVED_NAME.test(normalizeForFilter(name).replace(/[^a-z]/g, ''));
+}
+
 const DEVICE_ID = /^[A-Za-z0-9-]{16,64}$/;
 const REPORT_REASONS = new Set(['inappropriate', 'people', 'not_seasonal', 'spam', 'wrong_location', 'other']);
 
@@ -40,6 +60,7 @@ export async function addComment(req: Request, env: Env, rawId: string): Promise
   assertHoneypotEmpty(body.website);
   const author = cleanText(body.author, { field: 'author', label: 'Nome', min: 0, max: 40 }) || 'Anónimo';
   assertNoContactSpam(author, 'author');
+  if (isReservedAuthor(author)) throw invalid('author', 'Esse nome está reservado. Escolhe outro.');
   const text = cleanText(body.body, { field: 'body', label: 'Comentário', min: 2, max: 500, multiline: true });
   assertNoContactSpam(text, 'body');
   await requireActiveHouse(env, houseId);
@@ -74,6 +95,28 @@ export async function addComment(req: Request, env: Env, rawId: string): Promise
     refreshHouseStats(env, houseId),
   ]);
   return json({ comment: { id, author, body: text, createdAt: now, avatar }, pending: hold }, 201);
+}
+
+/** A comment from the admin board: no Turnstile or limits, shown at once as "Admin" with the admin's character. */
+export async function addAdminComment(req: Request, env: Env, rawId: string): Promise<Response> {
+  const houseId = parseId(rawId);
+  const body = await readJson(req);
+  const text = cleanText(body.body, { field: 'body', label: 'Comentário', min: 2, max: 500, multiline: true });
+  const house = await env.DB.prepare(`SELECT 1 AS ok FROM houses WHERE id = ?1 AND status = 'visible'`).bind(houseId).first();
+  if (!house) throw new HttpError(404, 'not_found', 'Esta casa não existe ou foi removida.');
+
+  const id = newId();
+  const now = nowSeconds();
+  const bodyHash = await sha256Hex(text.toLowerCase().replace(/\s+/g, ' '));
+  await env.DB.batch([
+    env.DB.prepare(
+      `INSERT INTO comments (id, house_id, author, body, body_hash, creator_hash, created_at, status, pending, approved, avatar, admin)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'visible', 0, 1, 0, 1)`,
+    ).bind(id, houseId, ADMIN_AUTHOR, text, bodyHash, ADMIN_CREATOR, now),
+    refreshHouseStats(env, houseId),
+    logAdmin(env, 'comment', 'comment', id, text.slice(0, 80)),
+  ]);
+  return json({ comment: { id, author: ADMIN_AUTHOR, body: text, createdAt: now, avatar: 0, admin: true } }, 201);
 }
 
 export async function rateHouse(req: Request, env: Env, rawId: string): Promise<Response> {

@@ -327,7 +327,32 @@ describe('comments', () => {
     const data = await getHouse(id);
     expect(data.comments).toHaveLength(1);
     expect(data.comments[0].avatar).toBe(created.avatar);
+    expect(data.comments[0].admin).toBe(false);
     expect(data.house.commentCount).toBe(1);
+  });
+
+  it('refuses names that pass for the admin', async () => {
+    const id = await createHouse();
+    for (const author of ['Admin', 'administrador', 'Ádmín', 'A.d.m.1.n', 'O Moderador']) {
+      const res = await call(`/api/houses/${id}/comments`, { json: { author, body: 'Que bonito, parabéns!', turnstileToken: 't' } });
+      expect(res.status, author).toBe(400);
+    }
+    expect((await getHouse(id)).comments).toHaveLength(0);
+  });
+
+  it('lets the admin comment as Admin from the admin board', async () => {
+    const id = await createHouse();
+    const path = `/api/admin/houses/${id}/comments`;
+    expect((await call(path, { json: { body: 'Olá a todos!' } })).status).toBe(403);
+    const res = await call(path, { headers: { 'Cf-Access-Jwt-Assertion': ADMIN_JWT }, json: { author: 'Outro', body: 'Bem-vindos ao mapa!' } });
+    expect(res.status).toBe(201);
+    const data = await getHouse(id);
+    expect(data.comments).toHaveLength(1);
+    expect(data.comments[0]).toMatchObject({ author: 'Admin', body: 'Bem-vindos ao mapa!', admin: true });
+    expect(data.house.commentCount).toBe(1);
+
+    const block = await call('/api/admin/block', { headers: { 'Cf-Access-Jwt-Assertion': ADMIN_JWT }, json: { type: 'comment', id: data.comments[0].id } });
+    expect(block.status).toBe(400);
   });
 
   it('refuses a short comment twice on one house but allows it on another', async () => {

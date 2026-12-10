@@ -25,6 +25,7 @@ const ACTION_LABELS = {
   surge_on: 'Proteção de pico ligada automaticamente',
   ratings_accept: 'Aceitou avaliações retidas de',
   ratings_discard: 'Descartou avaliações retidas de',
+  comment: 'Comentou como Admin',
 };
 
 const content = document.getElementById('content');
@@ -141,7 +142,7 @@ function moderationActions(type, item, refresh) {
       ? button(item.pending ? 'Aprovar' : item.status === 'visible' ? 'Manter (aprovar)' : 'Mostrar', () => act('show'), 'primary')
       : null,
     item.status !== 'deleted' ? button('Apagar', () => act('delete'), 'danger') : null,
-    item.blocked ? null : button('Bloquear rede', () => blockDialog(type, item, refresh)),
+    item.blocked || item.network === 'admin' ? null : button('Bloquear rede', () => blockDialog(type, item, refresh)),
     type === 'house' && item.status !== 'deleted' ? button('Editar', () => editHouseDialog(item, refresh)) : null,
     h('a', { class: 'button secondary', href: `/casa/${item.house_id ?? item.id}`, target: '_blank', rel: 'noopener', text: 'Abrir' }),
   );
@@ -251,6 +252,38 @@ async function editHouseDialog(house, refresh) {
       await postJson(`/api/admin/houses/${house.id}`, { ...values, confirmNotDuplicate: true });
     }
     toast('Casa guardada.');
+    refresh();
+  } catch (err) {
+    toast(err.message, 'error');
+  }
+}
+
+async function adminCommentDialog(house, refresh) {
+  const text = await openDialog((close) => {
+    const body = h('textarea', { required: true, minlength: 2, maxlength: 500, rows: 4, placeholder: 'Escreve um comentário…' });
+    const form = h(
+      'form',
+      { class: 'dialog-body admin-edit', method: 'dialog' },
+      h('h2', { text: 'Comentar como Admin' }),
+      h('p', { class: 'hint', text: `Em "${house.title}". Aparece logo, com o nome Admin e o elfo do admin.` }),
+      h('label', { class: 'field' }, h('span', { class: 'field-label', text: 'Comentário' }), body),
+      h(
+        'div',
+        { class: 'button-row' },
+        h('button', { type: 'button', class: 'button secondary', text: 'Cancelar', onclick: () => close(null) }),
+        h('button', { type: 'submit', class: 'button primary', text: 'Publicar' }),
+      ),
+    );
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      close(body.value);
+    });
+    return form;
+  });
+  if (!text) return;
+  try {
+    await postJson(`/api/admin/houses/${house.id}/comments`, { body: text });
+    toast('Comentário publicado.');
     refresh();
   } catch (err) {
     toast(err.message, 'error');
@@ -508,6 +541,9 @@ async function renderHouses(isCurrent) {
               }),
               meta(house),
               moderationActions('house', { ...house, house_id: house.id }, render),
+              house.status === 'visible'
+                ? h('div', { class: 'admin-actions' }, button('Comentar como Admin', () => adminCommentDialog(house, render), 'primary'))
+                : null,
             ),
           ),
         ))

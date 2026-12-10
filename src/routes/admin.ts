@@ -10,7 +10,7 @@ import { cleanText, invalid, parseCoordinate, parseId } from '../validation';
 import { findNearbyHouse } from './houses';
 import { placeName } from '../geocode';
 import { parseLightsOff, parseLightsOn } from '../hours';
-import { parseTargetType, TARGET_TABLE } from './interactions';
+import { ADMIN_CREATOR, parseTargetType, TARGET_TABLE } from './interactions';
 
 const HASH_PATTERN = /^[0-9a-f]{64}$/;
 const EMAIL_PATTERN = /^[^\s@<>"]+@[^\s@<>"]+\.[a-z]{2,}$/i;
@@ -308,6 +308,7 @@ export async function adminBlock(req: Request, env: Env): Promise<Response> {
     .first<{ creator_hash: string }>();
   if (!row) throw new HttpError(404, 'not_found', 'Não encontrado.');
   const hash = row.creator_hash;
+  if (hash === ADMIN_CREATOR) throw invalid('id', 'Este conteúdo é do admin.');
 
   const statements: D1PreparedStatement[] = [
     env.DB.prepare(`INSERT OR IGNORE INTO blocked_networks (network_hash, reason, created_at) VALUES (?1, ?2, ?3)`).bind(

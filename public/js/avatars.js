@@ -208,6 +208,57 @@ const HALLOWEEN = [
   },
 ];
 
+/* ---------- Admin ---------- */
+
+// One character no visitor can get: an elf with a gold crown on a red hat at Christmas, the same
+// elf under a purple wizard hat with a moon and stars at Halloween. Both wear a gold "A" badge.
+const STAR = (x, y, r) =>
+  `<path d="M${x} ${y - r}l${r * 0.29} ${r * 0.6} ${r * 0.66} ${r * 0.1}-${r * 0.48} ${r * 0.46} ${r * 0.12} ${r * 0.66}-${r * 0.59}-${r * 0.31}-${r * 0.59} ${r * 0.31} ${r * 0.12}-${r * 0.66}-${r * 0.48}-${r * 0.46} ${r * 0.66}-${r * 0.1}z" fill="${TRIM.gold}"/>`;
+
+function adminElf(collar, hat) {
+  const skin = SKIN[1];
+  return [
+    `<path d="M27 46h10v10H27z" fill="${skin}"/>`,
+    `<path d="M12 64q3-10 20-10t20 10z" fill="${collar}"/>`,
+    `<circle cx="32" cy="59" r="4.2" fill="${TRIM.gold}" stroke="${INK}" stroke-opacity=".35"/>`,
+    `<path d="M30 61.4l2-5 2 5M30.7 59.8h2.6" fill="none" stroke="${INK}" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/>`,
+    `<path d="M19 34L5 26l12 15zM45 34l14-8-12 15z" fill="${skin}" stroke="${INK}" stroke-opacity=".25"/>`,
+    `<ellipse cx="32" cy="37" rx="14" ry="14.5" fill="${skin}"/>`,
+    hairFrontSvg('swoop', HAIR.brown),
+    eyesSvg('wink'),
+    `<circle cx="21.5" cy="43" r="2.6" fill="${CHEEK}" opacity=".55"/><circle cx="42.5" cy="43" r="2.6" fill="${CHEEK}" opacity=".55"/>`,
+    `<circle cx="32" cy="41" r="1.7" fill="${CHEEK}" opacity=".8"/>`,
+    mouthSvg('grin'),
+    hat,
+  ].join('');
+}
+
+const ADMIN_CHRISTMAS_HAT =
+  `<path d="M17 23Q30-2 54 6Q40 8 47 23z" fill="${HAT.red}"/>` +
+  `<rect x="15" y="21" width="34" height="8" rx="4" fill="${TRIM.snow}"/>` +
+  // gold crown on the band, a star on the tip
+  `<path d="M22 22l2-7 4 4 4-6 4 6 4-4 2 7z" fill="${TRIM.gold}" stroke="#b8891f" stroke-width=".8" stroke-linejoin="round"/>` +
+  `<circle cx="32" cy="18.5" r="1.4" fill="${HAT.red}"/><circle cx="25.5" cy="19.5" r="1" fill="#2e7d32"/><circle cx="38.5" cy="19.5" r="1" fill="#2e7d32"/>` +
+  STAR(54, 7, 6);
+
+const ADMIN_HALLOWEEN_HAT =
+  `<ellipse cx="32" cy="26" rx="24" ry="5" fill="#4a2a6e"/>` +
+  `<path d="M18 26L29 3q4-3 6 2l3 9L46 26z" fill="#5b3486"/>` +
+  `<path d="M19 22.5h26" stroke="${TRIM.gold}" stroke-width="3"/>` +
+  `<path d="M38 12a4 4 0 1 0 3 6a3.2 3.2 0 1 1-3-6z" fill="${GLOW}"/>` +
+  STAR(28, 16, 2.6) +
+  STAR(31, 7.5, 1.8);
+
+const ADMIN = {
+  christmas: { label: 'Elfo Admin', svg: adminElf(HAT.red, ADMIN_CHRISTMAS_HAT) },
+  halloween: { label: 'Elfo Admin', svg: adminElf('#4a2a6e', ADMIN_HALLOWEEN_HAT) },
+};
+
+/** The admin's own character, used only on comments the admin wrote from the admin board. */
+export function adminAvatar(season) {
+  return season === 'halloween' ? ADMIN.halloween : ADMIN.christmas;
+}
+
 /** The character for a comment: { label, svg }. Unknown numbers fall back to the first one. */
 export function commentAvatar(season, index) {
   const set = season === 'halloween' ? HALLOWEEN : ELVES;

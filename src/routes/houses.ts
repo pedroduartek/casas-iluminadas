@@ -191,7 +191,7 @@ export async function getHouse(env: Env, rawId: string): Promise<Response> {
         ORDER BY created_at ASC, id ASC LIMIT ?2`,
     ).bind(id, MAX_PHOTOS_PER_HOUSE),
     env.DB.prepare(
-      `SELECT id, author, body, created_at, avatar FROM comments WHERE house_id = ?1 AND status = 'visible'
+      `SELECT id, author, body, created_at, avatar, admin FROM comments WHERE house_id = ?1 AND status = 'visible'
         ORDER BY created_at DESC, id DESC LIMIT 100`,
     ).bind(id),
   ]);
@@ -217,9 +217,9 @@ export async function getHouse(env: Env, rawId: string): Promise<Response> {
       inSeason: house.season === season,
     },
     photos: (photos?.results ?? []) as { id: string; width: number; height: number; kind: string; mime: string }[],
-    comments: ((comments?.results ?? []) as { id: string; author: string; body: string; created_at: number; avatar: number }[]).map(
-      (c) => ({ id: c.id, author: c.author, body: c.body, createdAt: c.created_at, avatar: c.avatar }),
-    ),
+    comments: (
+      (comments?.results ?? []) as { id: string; author: string; body: string; created_at: number; avatar: number; admin: number }[]
+    ).map((c) => ({ id: c.id, author: c.author, body: c.body, createdAt: c.created_at, avatar: c.avatar, admin: c.admin === 1 })),
   });
 }
 

@@ -20,7 +20,7 @@ import {
 import { getSettings } from './settings';
 import { isSharePage, sharePage } from './share';
 import { addPhotos, createHouse, featuredHouses, getHouse, listHouses, servePhoto } from './routes/houses';
-import { addComment, rateHouse, report } from './routes/interactions';
+import { addAdminComment, addComment, rateHouse, report } from './routes/interactions';
 import { describePlace, findPlaces } from './routes/places';
 import { nowSeconds } from './util';
 import { cleanViews, countView } from './views';
@@ -122,6 +122,13 @@ const routes: Route[] = [
   },
   { method: 'GET', pattern: /^\/api\/admin\/log$/, handler: (req, env) => adminLog(req, env), admin: true },
   { method: 'GET', pattern: /^\/api\/admin\/ratings$/, handler: (_req, env) => adminHeldRatings(env), admin: true },
+  {
+    method: 'POST',
+    pattern: new RegExp(`^/api/admin/houses/${ID}/comments$`),
+    handler: (req, env, [id]) => addAdminComment(req, env, id!),
+    write: true,
+    admin: true,
+  },
   {
     method: 'POST',
     pattern: /^\/api\/admin\/ratings$/,

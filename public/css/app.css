@@ -1157,6 +1157,15 @@ body.picking #map {
   height: 100%;
 }
 
+.comment-avatar.is-admin {
+  width: 44px;
+  height: 44px;
+}
+
+.comment-head strong.comment-admin-name {
+  color: #e2b33c;
+}
+
 .comment-body {
   margin: 4px 0 0;
   white-space: pre-line;
