@@ -9,6 +9,7 @@ import {
   normalizeForFilter,
   RATING_BURST_PER_HOUR,
 } from '../abuse';
+import { logActivity } from '../activity';
 import { logAdmin } from '../settings';
 import { LIMITS, rateLimit } from '../ratelimit';
 import { assertNotBlocked, getSettings } from '../settings';
@@ -95,6 +96,7 @@ export async function addComment(req: Request, env: Env, rawId: string): Promise
        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)`,
     ).bind(id, houseId, author, text, bodyHash, ipHash, now, hold ? 'hidden' : 'visible', hold ? 1 : 0, avatar),
     refreshHouseStats(env, houseId),
+    logActivity(env, { action: 'comment_new', houseId, targetId: id, detail: { author, text: text.slice(0, 200) }, network: ipHash, pending: hold }),
   ]);
   return json({ comment: { id, author, body: text, createdAt: now, avatar }, pending: hold }, 201);
 }
@@ -147,7 +149,7 @@ export async function rateHouse(req: Request, env: Env, rawId: string): Promise<
   const networkHash = await privateHash(env, 'rate-network', wideNetworkOf(clientIp(req)));
   const existing = await env.DB.prepare(
     `SELECT
-       (SELECT 1 FROM ratings WHERE house_id = ?1 AND voter_hash = ?2) AS mine,
+       (SELECT stars FROM ratings WHERE house_id = ?1 AND voter_hash = ?2) AS mine,
        (SELECT COUNT(*) FROM ratings WHERE house_id = ?1 AND network_hash = ?3) AS from_network,
        (SELECT COUNT(DISTINCT network_hash) FROM ratings WHERE house_id = ?1 AND created_at > ?4) AS last_hour`,
   )
@@ -168,6 +170,13 @@ export async function rateHouse(req: Request, env: Env, rawId: string): Promise<
          held = MAX(ratings.held, excluded.held)`,
     ).bind(houseId, voterHash, networkHash, stars, now, held ? 1 : 0),
     refreshHouseStats(env, houseId),
+    logActivity(env, {
+      action: existing?.mine ? 'rating_change' : 'rating_new',
+      houseId,
+      detail: existing?.mine ? { stars, previous: existing.mine, held } : { stars, held },
+      network: ipHash,
+      pending: held,
+    }),
   ]);
   const row = await env.DB.prepare(`SELECT rating_sum, rating_count FROM houses WHERE id = ?1`)
     .bind(houseId)
@@ -193,9 +202,13 @@ export async function removeRating(req: Request, env: Env, rawId: string): Promi
   await rateLimit(env, 'rating', ipHash, LIMITS.rating);
 
   const voterHash = await privateHash(env, 'device', body.deviceId);
+  const previous = await env.DB.prepare(`SELECT stars FROM ratings WHERE house_id = ?1 AND voter_hash = ?2`)
+    .bind(houseId, voterHash)
+    .first<{ stars: number }>();
   const [deleted] = await env.DB.batch([
     env.DB.prepare(`DELETE FROM ratings WHERE house_id = ?1 AND voter_hash = ?2`).bind(houseId, voterHash),
     refreshHouseStats(env, houseId),
+    ...(previous ? [logActivity(env, { action: 'rating_remove', houseId, detail: { stars: previous.stars }, network: ipHash })] : []),
   ]);
   const row = await env.DB.prepare(`SELECT rating_sum, rating_count FROM houses WHERE id = ?1`)
     .bind(houseId)
@@ -236,6 +249,9 @@ export async function report(req: Request, env: Env): Promise<Response> {
   // One report per network per item: auto-hiding needs reports from different networks,
   // and never applies to items a moderator has already approved.
   const reporterHash = await privateHash(env, 'report', wideNetworkOf(clientIp(req)));
+  const already = await env.DB.prepare(`SELECT 1 AS dup FROM reports WHERE target_type = ?1 AND target_id = ?2 AND reporter_hash = ?3`)
+    .bind(targetType, targetId, reporterHash)
+    .first();
   const [inserted] = await env.DB.batch([
     env.DB.prepare(
       `INSERT OR IGNORE INTO reports (target_type, target_id, reporter_hash, reason, details, created_at)
@@ -260,6 +276,17 @@ export async function report(req: Request, env: Env): Promise<Response> {
       nowSeconds() - STRIKE_EXPIRY_SECONDS,
     ),
     refreshHouseStats(env, target.house_id),
+    ...(already
+      ? []
+      : [
+          logActivity(env, {
+            action: 'report',
+            houseId: target.house_id,
+            targetId,
+            detail: { type: targetType, reason: body.reason, text: details },
+            network: ipHash,
+          }),
+        ]),
   ]);
   return json({ ok: true, counted: (inserted?.meta.changes ?? 0) > 0 });
 }

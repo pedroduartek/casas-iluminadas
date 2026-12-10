@@ -278,3 +278,75 @@ button.admin-tile:hover {
   padding-left: 12px;
   border-left: 3px solid var(--line);
 }
+
+.activity-row {
+  align-items: baseline;
+}
+
+.activity-time {
+  flex: none;
+  min-width: 7.5em;
+}
+
+.activity-badge {
+  flex: none;
+  padding: 1px 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.activity-house,
+.activity-photos,
+.activity-comment {
+  border-color: var(--gold);
+  color: var(--gold);
+}
+
+.activity-rating {
+  border-color: var(--green);
+  color: var(--green);
+}
+
+.activity-report {
+  border-color: var(--red);
+  color: var(--red);
+}
+
+.activity-view {
+  color: var(--muted);
+}
+
+.activity-body {
+  flex: 1 1 16em;
+  min-width: 0;
+}
+
+.activity-detail {
+  display: block;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.activity-flag {
+  display: block;
+  color: var(--gold);
+  font-size: 0.85rem;
+}
+
+.activity-network {
+  flex: none;
+  font-size: 0.85rem;
+}
+
+.activity-filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.activity-list + .button {
+  margin-top: 12px;
+}

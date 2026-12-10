@@ -1,4 +1,5 @@
 import type { Env } from '../env';
+import { logActivity } from '../activity';
 import { addPhotoBytes, assertPhotoBudget } from '../budget';
 import { HttpError, json, readMultipart } from '../http';
 import { sanitizeJpeg, type CleanJpeg } from '../images';
@@ -346,6 +347,11 @@ async function storePhotos(
   return { statements, keys };
 }
 
+const mediaCount = (photos: PreparedPhoto[]) => ({
+  photos: photos.filter((p) => p.kind === 'photo').length,
+  videos: photos.filter((p) => p.kind === 'video').length,
+});
+
 async function commitWithPhotos(env: Env, statements: D1PreparedStatement[], keys: string[]): Promise<void> {
   try {
     await env.DB.batch(statements);
@@ -412,6 +418,7 @@ export async function createHouse(req: Request, env: Env): Promise<Response> {
       ).bind(id, title, description, place, lat, lng, season, ipHash, now, hold ? 'hidden' : 'visible', hold ? 1 : 0, lightsOn, lightsOff),
       ...statements,
       refreshHouseStats(env, id),
+      logActivity(env, { action: 'house_new', houseId: id, targetId: id, detail: mediaCount(photos), network: ipHash, pending: hold }),
     ],
     keys,
   );
@@ -443,7 +450,15 @@ export async function addPhotos(req: Request, env: Env, rawId: string): Promise<
 
   const hold = await mustHoldNewContent(env);
   const { statements, keys } = await storePhotos(env, houseId, photos, ipHash, hold);
-  await commitWithPhotos(env, [...statements, refreshHouseStats(env, houseId)], keys);
+  await commitWithPhotos(
+    env,
+    [
+      ...statements,
+      refreshHouseStats(env, houseId),
+      logActivity(env, { action: 'photos_new', houseId, detail: mediaCount(photos), network: ipHash, pending: hold }),
+    ],
+    keys,
+  );
   return json({ added: photos.length, pending: hold }, 201);
 }
 

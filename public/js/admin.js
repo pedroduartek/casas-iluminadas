@@ -878,7 +878,163 @@ async function renderRatings(isCurrent) {
   );
 }
 
-const TABS = { overview: renderOverview, reports: renderReports, ratings: renderRatings, houses: renderHouses, blocks: renderBlocks, settings: renderSettings };
+// ---------- visitor activity ----------
+
+const ACTIVITY_FILTERS = [
+  ['', 'Tudo'],
+  ['houses', 'Casas'],
+  ['photos', 'Fotos'],
+  ['comments', 'Comentários'],
+  ['ratings', 'Avaliações'],
+  ['reports', 'Denúncias'],
+  ['views', 'Visitas'],
+];
+const ACTIVITY_LABELS = {
+  house_new: 'Casa nova',
+  photos_new: 'Fotos novas',
+  comment_new: 'Comentário',
+  rating_new: 'Avaliação',
+  rating_change: 'Avaliação alterada',
+  rating_remove: 'Avaliação removida',
+  report: 'Denúncia',
+  view: 'Visita',
+};
+let activityFilter = { type: '', network: '' };
+
+const stars = (n) => plural(Number(n), 'estrela', 'estrelas');
+// Visits only keep their day, so they show no time.
+const activityTime = (e) =>
+  new Date(e.created_at * 1000).toLocaleString('pt-PT', e.action === 'view' && e.created_at % 86400 === 0
+    ? { day: 'numeric', month: 'short' }
+    : { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+
+function media(detail) {
+  const parts = [];
+  if (detail.photos) parts.push(plural(detail.photos, 'foto', 'fotos'));
+  if (detail.videos) parts.push(plural(detail.videos, 'vídeo', 'vídeos'));
+  return parts.join(' e ');
+}
+
+function activityDetail(e) {
+  const d = e.detail ?? {};
+  switch (e.action) {
+    case 'house_new':
+      return media(d) ? `com ${media(d)}` : 'sem fotos';
+    case 'photos_new':
+      return media(d);
+    case 'comment_new':
+      return `${d.author ?? 'Anónimo'}: "${d.text ?? ''}"`;
+    case 'rating_new':
+      return stars(d.stars) + (d.held ? ' (retida)' : '');
+    case 'rating_change':
+      return `de ${d.previous} para ${stars(d.stars)}` + (d.held ? ' (retida)' : '');
+    case 'rating_remove':
+      return `tinha ${stars(d.stars)}`;
+    case 'report':
+      return [`${TYPE_LABELS[d.type] ?? d.type}: ${REASON_LABELS[d.reason] ?? d.reason}`, d.text ? `"${d.text}"` : ''].filter(Boolean).join(' · ');
+    default:
+      return '';
+  }
+}
+
+function activityRow(e) {
+  const houseLabel = e.title ?? 'casa apagada';
+  return h(
+    'li',
+    { class: 'activity-row' },
+    h('span', { class: 'muted activity-time', text: activityTime(e) }),
+    h('span', { class: `activity-badge activity-${e.action.split('_')[0]}`, text: ACTIVITY_LABELS[e.action] ?? e.action }),
+    h(
+      'span',
+      { class: 'activity-body' },
+      e.title && e.house_status !== 'deleted'
+        ? h('a', { href: `/casa/${e.house_id}`, target: '_blank', rel: 'noopener', text: houseLabel })
+        : h('span', { class: 'muted', text: houseLabel }),
+      e.season ? h('span', { class: 'muted', text: ` · ${SEASON_LABELS[e.season] ?? e.season}` }) : null,
+      activityDetail(e) ? h('span', { class: 'activity-detail', text: activityDetail(e) }) : null,
+      e.pending ? h('span', { class: 'activity-flag', text: 'à espera de aprovação' }) : null,
+    ),
+    e.network
+      ? h('button', {
+          type: 'button',
+          class: 'link-button activity-network',
+          title: 'Ver só esta rede',
+          text: `rede ${e.network}${e.blocked ? ' (bloqueada)' : ''}`,
+          onclick: () => {
+            activityFilter = { type: '', network: e.network };
+            render();
+          },
+        })
+      : null,
+  );
+}
+
+async function renderActivity(isCurrent) {
+  const query = (before) => {
+    const p = new URLSearchParams();
+    if (activityFilter.type) p.set('type', activityFilter.type);
+    if (activityFilter.network) p.set('network', activityFilter.network);
+    if (before) p.set('before', String(before));
+    const s = p.toString();
+    return `/api/admin/activity${s ? `?${s}` : ''}`;
+  };
+  const chips = h(
+    'div',
+    { class: 'chips', role: 'group', 'aria-label': 'Tipo' },
+    ACTIVITY_FILTERS.map(([value, label]) =>
+      h('button', {
+        type: 'button',
+        class: value === activityFilter.type ? 'chip on' : 'chip',
+        text: label,
+        onclick: () => {
+          activityFilter = { ...activityFilter, type: value };
+          render();
+        },
+      }),
+    ),
+  );
+  const networkBar = activityFilter.network
+    ? h(
+        'p',
+        { class: 'activity-filter' },
+        h('span', { text: `Só a rede ${activityFilter.network}. ` }),
+        button('Ver todas as redes', () => {
+          activityFilter = { ...activityFilter, network: '' };
+          render();
+        }),
+      )
+    : null;
+  fill(content, chips, networkBar, h('p', { class: 'muted', text: 'A carregar…' }));
+  const data = await getJson(query());
+  if (!isCurrent()) return;
+  const list = h('ul', { class: 'admin-log activity-list' }, data.entries.map(activityRow));
+  let last = data.entries.at(-1)?.id;
+  const more = button('Ver mais', async () => {
+    more.disabled = true;
+    try {
+      const next = await getJson(query(last));
+      if (!isCurrent()) return;
+      list.append(...next.entries.map(activityRow));
+      last = next.entries.at(-1)?.id ?? last;
+      more.hidden = !next.more;
+    } catch (err) {
+      toast(err.message, 'error');
+    } finally {
+      more.disabled = false;
+    }
+  });
+  more.hidden = !data.more;
+  fill(
+    content,
+    chips,
+    networkBar,
+    h('p', { class: 'muted', text: 'O que os visitantes fizeram nos últimos 90 dias. As visitas contam uma vez por rede, casa e dia. Toca numa rede para ver só o que ela fez.' }),
+    data.entries.length ? list : h('p', { class: 'muted', text: 'Nada para mostrar.' }),
+    more,
+  );
+}
+
+const TABS = { overview: renderOverview, activity: renderActivity, reports: renderReports, ratings: renderRatings, houses: renderHouses, blocks: renderBlocks, settings: renderSettings };
 
 function openTab(name, view) {
   tab = name;

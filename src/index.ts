@@ -1,4 +1,5 @@
 import type { Env } from './env';
+import { adminActivity, cleanActivity } from './activity';
 import { assertAllowedOrigin, errorResponse, HttpError, json } from './http';
 import {
   adminBlock,
@@ -130,6 +131,7 @@ const routes: Route[] = [
     admin: true,
   },
   { method: 'GET', pattern: /^\/api\/admin\/log$/, handler: (req, env) => adminLog(req, env), admin: true },
+  { method: 'GET', pattern: /^\/api\/admin\/activity$/, handler: (req, env) => adminActivity(req, env), admin: true },
   { method: 'GET', pattern: /^\/api\/admin\/ratings$/, handler: (_req, env) => adminHeldRatings(env), admin: true },
   {
     method: 'GET',
@@ -207,6 +209,7 @@ export default {
     await env.DB.batch([
       env.DB.prepare(`DELETE FROM rate_limits WHERE window_start < ?1`).bind(nowSeconds() - 2 * 86400),
       ...cleanViews(env),
+      cleanActivity(env),
     ]);
   },
 } satisfies ExportedHandler<Env>;

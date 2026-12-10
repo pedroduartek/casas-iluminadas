@@ -1,4 +1,5 @@
 import type { Env } from './env';
+import { logActivity } from './activity';
 import { HttpError, json } from './http';
 import { clientNetwork, nowSeconds, privateHash } from './util';
 import { parseId } from './validation';
@@ -31,7 +32,10 @@ export async function countView(req: Request, env: Env, rawId: string): Promise<
     .bind(houseId, viewer, day)
     .first();
   if (inserted) {
+    // The activity log uses the same network hash as creator_hash, so a visitor can be followed across actions.
+    const network = await privateHash(env, 'ip', clientNetwork(req));
     await env.DB.batch([
+      logActivity(env, { action: 'view', houseId, network }),
       env.DB.prepare(`UPDATE houses SET view_count = view_count + 1 WHERE id = ?1`).bind(houseId),
       env.DB.prepare(
         `INSERT INTO usage_counters (name, value) VALUES (?1, 1) ON CONFLICT (name) DO UPDATE SET value = value + 1`,

@@ -1328,3 +1328,81 @@ describe('photo limits', () => {
     expect(((await refused.json()) as any).error.message).toBe('Máximo de 40 fotos por casa.');
   });
 });
+
+describe('visitor activity log', () => {
+  const auth = { 'Cf-Access-Jwt-Assertion': ADMIN_JWT };
+  const activity = async (query = '') => (await (await call(`/api/admin/activity${query}`, { headers: auth })).json()) as any;
+
+  it('records what visitors do, newest first, and filters by type and network', async () => {
+    const ip = newIp();
+    const id = await (async () => {
+      const res = await call('/api/houses', { ip, form: houseForm({}, 1) });
+      expect(res.status).toBe(201);
+      return ((await res.json()) as { id: string }).id;
+    })();
+    const form = new FormData();
+    form.set('consent', 'yes');
+    form.set('turnstileToken', 'token');
+    form.set('photo0', new File([bytes(PROGRESSIVE_WITH_COMMENT)], 'p.jpg'));
+    form.set('thumb0', new File([bytes(THUMB)], 't.jpg'));
+    expect((await call(`/api/houses/${id}/photos`, { ip, form })).status).toBe(201);
+    const comment = await call(`/api/houses/${id}/comments`, { json: { author: 'Rita', body: 'Que luzes tão bonitas!', turnstileToken: 't' } });
+    const commentId = ((await comment.json()) as any).comment.id;
+    const device = 'device-activity00000001';
+    const rate = (stars: number) => call(`/api/houses/${id}/rating`, { json: { stars, deviceId: device, turnstileToken: 't' } });
+    expect((await rate(3)).status).toBe(200);
+    expect((await rate(5)).status).toBe(200);
+    expect((await call(`/api/houses/${id}/rating/remove`, { json: { deviceId: device } })).status).toBe(200);
+    // Removing again changes nothing, so it is not logged twice.
+    await call(`/api/houses/${id}/rating/remove`, { json: { deviceId: device } });
+    const reportIp = newIp();
+    const report = () =>
+      call('/api/reports', { ip: reportIp, json: { type: 'comment', id: commentId, reason: 'spam', details: 'Repetido', turnstileToken: 't' } });
+    await report();
+    await report();
+    // An earlier test leaves the daily visit counter at its limit.
+    await testEnv.DB.prepare(`DELETE FROM usage_counters WHERE name LIKE 'views:%'`).run();
+    await call(`/api/houses/${id}/view`, { method: 'POST', ip, json: {} });
+
+    const mine = (await activity()).entries.filter((e: any) => e.house_id === id);
+    expect(mine.map((e: any) => e.action)).toEqual([
+      'view',
+      'report',
+      'rating_remove',
+      'rating_change',
+      'rating_new',
+      'comment_new',
+      'photos_new',
+      'house_new',
+    ]);
+    const by = (action: string) => mine.find((e: any) => e.action === action);
+    expect(by('house_new')).toMatchObject({ title: 'Casa do Pai Natal', season: 'christmas', detail: { photos: 1, videos: 0 }, pending: 0 });
+    expect(by('photos_new').detail).toEqual({ photos: 1, videos: 0 });
+    expect(by('comment_new').detail).toEqual({ author: 'Rita', text: 'Que luzes tão bonitas!' });
+    expect(by('rating_change').detail).toEqual({ stars: 5, previous: 3, held: false });
+    expect(by('rating_remove').detail).toEqual({ stars: 5 });
+    expect(by('report').detail).toEqual({ type: 'comment', reason: 'spam', text: 'Repetido' });
+    // The house, its photos and the visit came from one network, shown with the same short hash as elsewhere in the board.
+    expect(by('house_new').network).toMatch(/^[0-9a-f]{8}$/);
+    expect(by('view').network).toBe(by('house_new').network);
+
+    const ratings = await activity('?type=ratings');
+    expect(ratings.entries.every((e: any) => e.action.startsWith('rating_'))).toBe(true);
+    const network = await activity(`?network=${by('house_new').network}`);
+    expect(network.entries.map((e: any) => e.action)).toEqual(['view', 'photos_new', 'house_new']);
+
+    expect((await call('/api/admin/activity')).status).toBe(403);
+  });
+
+  it('pages with before and drops entries older than 90 days', async () => {
+    const id = await createHouse();
+    const first = await activity();
+    const page = await activity(`?before=${first.entries.at(-1).id}`);
+    expect(page.entries.every((e: any) => e.id < first.entries.at(-1).id)).toBe(true);
+
+    await testEnv.DB.prepare(`INSERT INTO activity_log (action, house_id, created_at) VALUES ('view', ?1, 1)`).bind(id).run();
+    const { cleanActivity } = await import('../src/activity');
+    await cleanActivity(testEnv).run();
+    expect(await testEnv.DB.prepare(`SELECT COUNT(*) AS n FROM activity_log WHERE created_at = 1`).first('n')).toBe(0);
+  });
+});
