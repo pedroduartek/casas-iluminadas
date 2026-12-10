@@ -108,7 +108,7 @@ async function housePreview(env: Env, id: string): Promise<Preview | null> {
     ).bind(id),
     env.DB.prepare(
       `SELECT id, width, height, kind FROM photos WHERE house_id = ?1 AND status = 'visible'
-        ORDER BY (kind = 'photo') DESC, created_at ASC, id ASC LIMIT 1`,
+        ORDER BY (kind = 'photo') DESC, created_at ASC, COALESCE(sort_id, id) ASC LIMIT 1`,
     ).bind(id),
   ]);
   const house = (houses?.results?.[0] ?? null) as HouseRow | null;

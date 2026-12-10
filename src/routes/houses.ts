@@ -21,10 +21,10 @@ import {
 } from '../validation';
 
 export const MAX_PHOTOS_PER_HOUSE = 40;
-const MAX_PHOTO_BYTES = 3 * 1024 * 1024;
-const MAX_THUMB_BYTES = 400 * 1024;
-const MAX_PHOTO_SIDE = 2560;
-const MAX_THUMB_SIDE = 800;
+export const MAX_PHOTO_BYTES = 3 * 1024 * 1024;
+export const MAX_THUMB_BYTES = 400 * 1024;
+export const MAX_PHOTO_SIDE = 2560;
+export const MAX_THUMB_SIDE = 800;
 const MAX_LIST = 2000;
 const DUPLICATE_RADIUS_M = 30;
 
@@ -188,7 +188,7 @@ export async function getHouse(env: Env, rawId: string): Promise<Response> {
   const [photos, comments] = await env.DB.batch([
     env.DB.prepare(
       `SELECT id, width, height, kind, mime FROM photos WHERE house_id = ?1 AND status = 'visible'
-        ORDER BY created_at ASC, id ASC LIMIT ?2`,
+        ORDER BY created_at ASC, COALESCE(sort_id, id) ASC LIMIT ?2`,
     ).bind(id, MAX_PHOTOS_PER_HOUSE),
     env.DB.prepare(
       `SELECT id, author, body, created_at, avatar, admin FROM comments WHERE house_id = ?1 AND status = 'visible'
@@ -236,7 +236,7 @@ interface PreparedPhoto {
   hash: string;
 }
 
-async function contentHash(data: Uint8Array): Promise<string> {
+export async function contentHash(data: Uint8Array): Promise<string> {
   const digest = await crypto.subtle.digest('SHA-256', data);
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
 }

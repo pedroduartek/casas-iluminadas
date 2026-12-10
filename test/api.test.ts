@@ -468,6 +468,36 @@ describe('reports and moderation', () => {
     await call('/api/admin/moderate', { headers: auth, json: { type: 'house', id, action: 'delete' } });
   });
 
+  it('lets the admin replace a photo with a rotated copy under a new id', async () => {
+    const id = await createHouse({}, 2);
+    const auth = { 'Cf-Access-Jwt-Assertion': ADMIN_JWT };
+    const before = (await getHouse(id)).photos;
+    const photoId = before[0].id;
+    await call('/api/reports', { json: { type: 'photo', id: photoId, reason: 'people', turnstileToken: 't' } });
+
+    const rotated = () => {
+      const form = new FormData();
+      form.set('photo', new File([bytes(THUMB)], 'photo.jpg', { type: 'image/jpeg' }));
+      form.set('thumb', new File([bytes(THUMB)], 'thumb.jpg', { type: 'image/jpeg' }));
+      return form;
+    };
+    expect((await call(`/api/admin/photos/${photoId}/rotate`, { form: rotated() })).status).toBe(403);
+    const res = await call(`/api/admin/photos/${photoId}/rotate`, { headers: auth, form: rotated() });
+    expect(res.status).toBe(200);
+    const { id: newId } = (await res.json()) as any;
+    expect(newId).not.toBe(photoId);
+
+    const after = await getHouse(id);
+    expect(after.photos.map((p: any) => p.id)).toEqual([newId, before[1].id]);
+    expect(after.house.photoCount).toBe(2);
+    expect((await call(`/photos/${photoId}.jpg`)).status).toBe(404);
+    expect((await call(`/photos/${newId}-t.jpg`)).status).toBe(200);
+    expect(await testEnv.PHOTOS.get(`h/${id}/${photoId}.jpg`)).toBeNull();
+
+    const list = (await (await call(`/api/admin/houses/${id}/photos`, { headers: auth })).json()) as any;
+    expect(list.photos[0]).toMatchObject({ id: newId, report_count: 1, reasons: 'people' });
+  });
+
   it('rejects unknown report reasons and targets', async () => {
     expect((await call('/api/reports', { json: { type: 'house', id: 'AAAAAAAAAAAA', reason: 'spam', turnstileToken: 't' } })).status).toBe(404);
     expect((await call('/api/reports', { json: { type: 'user', id: 'AAAAAAAAAAAA', reason: 'spam', turnstileToken: 't' } })).status).toBe(400);

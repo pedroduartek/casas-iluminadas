@@ -1,13 +1,14 @@
 import type { Env } from '../env';
 import { verifyAccessJwt } from '../access';
-import { photoBudget, releasePhotoBytes } from '../budget';
-import { HttpError, json, readJson } from '../http';
+import { addPhotoBytes, assertPhotoBudget, photoBudget, releasePhotoBytes } from '../budget';
+import { HttpError, json, readJson, readMultipart } from '../http';
+import { sanitizeJpeg } from '../images';
 import { LIMITS, rateLimit } from '../ratelimit';
 import { getSettings, isSeason, logAdmin, SEASONS, setSetting } from '../settings';
 import { photoKey, refreshHouseStats } from '../stats';
-import { clientNetwork, ID_PATTERN, nowSeconds, privateHash } from '../util';
+import { clientNetwork, ID_PATTERN, newId, nowSeconds, privateHash } from '../util';
 import { cleanText, invalid, parseCoordinate, parseId } from '../validation';
-import { findNearbyHouse } from './houses';
+import { contentHash, findNearbyHouse, MAX_PHOTO_BYTES, MAX_PHOTO_SIDE, MAX_THUMB_BYTES, MAX_THUMB_SIDE } from './houses';
 import { placeName } from '../geocode';
 import { parseLightsOff, parseLightsOn } from '../hours';
 import { ADMIN_CREATOR, parseTargetType, TARGET_TABLE } from './interactions';
@@ -220,6 +221,107 @@ async function deletePhotoFiles(env: Env, keys: string[]): Promise<void> {
 
 const STATUSES = new Set(['visible', 'hidden', 'deleted', 'all']);
 const PAGE_SIZE = 50;
+
+/** Every photo and clip of one house that is not deleted, hidden ones too, in the order the house shows them. */
+export async function adminHousePhotos(env: Env, rawId: string): Promise<Response> {
+  const houseId = parseId(rawId);
+  const { results } = await env.DB.prepare(
+    `SELECT t.id, t.house_id, t.kind, t.width, t.height, t.status, t.pending, t.approved, t.report_count, t.created_at,
+            (SELECT GROUP_CONCAT(reason) FROM reports r WHERE r.target_type = 'photo' AND r.target_id = t.id) AS reasons,
+            (SELECT json_group_array(json_object('reason', r.reason, 'text', r.details, 'at', r.created_at)) FROM reports r
+              WHERE r.target_type = 'photo' AND r.target_id = t.id AND r.details != '') AS report_details,
+            EXISTS (SELECT 1 FROM blocked_networks b WHERE b.network_hash = t.creator_hash) AS blocked,
+            substr(t.creator_hash, 1, 8) AS network
+       FROM photos t WHERE t.house_id = ?1 AND t.status != 'deleted'
+      ORDER BY t.created_at ASC, COALESCE(t.sort_id, t.id) ASC LIMIT 100`,
+  )
+    .bind(houseId)
+    .all();
+  return json({ photos: results });
+}
+
+/**
+ * Replaces a photo with a rotated copy the admin's browser made (full size and thumbnail).
+ * The copy gets a new id, so cached copies of the old address do not linger; it keeps the
+ * original's place, state and reports, and the old files are removed.
+ */
+export async function adminRotatePhoto(req: Request, env: Env, rawId: string): Promise<Response> {
+  const photoId = parseId(rawId);
+  const old = await env.DB.prepare(
+    `SELECT house_id, kind, status, pending, approved, report_count, reviewed_reports, creator_hash, created_at,
+            COALESCE(sort_id, id) AS sort_id
+       FROM photos WHERE id = ?1 AND status != 'deleted'`,
+  )
+    .bind(photoId)
+    .first<{
+      house_id: string;
+      kind: string;
+      status: string;
+      pending: number;
+      approved: number;
+      report_count: number;
+      reviewed_reports: number;
+      creator_hash: string;
+      created_at: number;
+      sort_id: string;
+    }>();
+  if (!old) throw new HttpError(404, 'not_found', 'Não encontrado.');
+  if (old.kind !== 'photo') throw invalid('id', 'Só as fotos podem ser rodadas.');
+
+  const form = await readMultipart(req);
+  const full = form.get('photo');
+  const thumb = form.get('thumb');
+  if (!(full instanceof File) || !(thumb instanceof File)) throw invalid('photo', 'Foto inválida.');
+  if (full.size === 0 || full.size > MAX_PHOTO_BYTES || thumb.size === 0 || thumb.size > MAX_THUMB_BYTES) {
+    throw invalid('photo', 'A foto é demasiado grande.');
+  }
+  const photo = sanitizeJpeg(new Uint8Array(await full.arrayBuffer()), MAX_PHOTO_SIDE);
+  const small = sanitizeJpeg(new Uint8Array(await thumb.arrayBuffer()), MAX_THUMB_SIDE);
+  const bytes = photo.data.length + small.data.length;
+  await assertPhotoBudget(env, 1, bytes);
+
+  const newPhotoId = newId();
+  const newKeys = [photoKey(old.house_id, newPhotoId, false), photoKey(old.house_id, newPhotoId, true)];
+  await env.PHOTOS.put(newKeys[0]!, photo.data, { httpMetadata: { contentType: 'image/jpeg' } });
+  await env.PHOTOS.put(newKeys[1]!, small.data, { httpMetadata: { contentType: 'image/jpeg' } });
+  try {
+    await env.DB.batch([
+      // Released before the old row is marked deleted (see releasePhotoBytes).
+      releasePhotoBytes(env, 'id = ?1', photoId),
+      addPhotoBytes(env, bytes),
+      env.DB.prepare(
+        `INSERT INTO photos (id, house_id, width, height, bytes, thumb_bytes, creator_hash, created_at, status, pending, approved,
+                             report_count, reviewed_reports, kind, mime, content_hash, sort_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, 'photo', 'image/jpeg', ?14, ?15)`,
+      ).bind(
+        newPhotoId,
+        old.house_id,
+        photo.width,
+        photo.height,
+        photo.data.length,
+        small.data.length,
+        old.creator_hash,
+        old.created_at,
+        old.status,
+        old.pending,
+        old.approved,
+        old.report_count,
+        old.reviewed_reports,
+        await contentHash(photo.data),
+        old.sort_id,
+      ),
+      env.DB.prepare(`UPDATE reports SET target_id = ?2 WHERE target_type = 'photo' AND target_id = ?1`).bind(photoId, newPhotoId),
+      env.DB.prepare(`UPDATE photos SET status = 'deleted' WHERE id = ?1`).bind(photoId),
+      refreshHouseStats(env, old.house_id),
+      logAdmin(env, 'rotate', 'photo', newPhotoId, `antes ${photoId}`),
+    ]);
+  } catch (err) {
+    await env.PHOTOS.delete(newKeys);
+    throw err;
+  }
+  await env.PHOTOS.delete([photoKey(old.house_id, photoId, false), photoKey(old.house_id, photoId, true)]);
+  return json({ id: newPhotoId, width: photo.width, height: photo.height });
+}
 
 /** Every comment on one house that is not deleted, hidden ones too, newest first: to remove old ones nobody reported. */
 export async function adminHouseComments(env: Env, rawId: string): Promise<Response> {

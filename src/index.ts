@@ -6,6 +6,8 @@ import {
   adminDecideRatings,
   adminHeldRatings,
   adminHouseComments,
+  adminHousePhotos,
+  adminRotatePhoto,
   adminHouses,
   adminLog,
   adminModerate,
@@ -123,6 +125,19 @@ const routes: Route[] = [
   },
   { method: 'GET', pattern: /^\/api\/admin\/log$/, handler: (req, env) => adminLog(req, env), admin: true },
   { method: 'GET', pattern: /^\/api\/admin\/ratings$/, handler: (_req, env) => adminHeldRatings(env), admin: true },
+  {
+    method: 'GET',
+    pattern: new RegExp(`^/api/admin/houses/${ID}/photos$`),
+    handler: (_req, env, [id]) => adminHousePhotos(env, id!),
+    admin: true,
+  },
+  {
+    method: 'POST',
+    pattern: new RegExp(`^/api/admin/photos/${ID}/rotate$`),
+    handler: (req, env, [id]) => adminRotatePhoto(req, env, id!),
+    write: true,
+    admin: true,
+  },
   {
     method: 'GET',
     pattern: new RegExp(`^/api/admin/houses/${ID}/comments$`),

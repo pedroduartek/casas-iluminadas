@@ -26,6 +26,7 @@ const ACTION_LABELS = {
   ratings_accept: 'Aceitou avaliações retidas de',
   ratings_discard: 'Descartou avaliações retidas de',
   comment: 'Comentou como Admin',
+  rotate: 'Rodou',
 };
 
 const content = document.getElementById('content');
@@ -84,6 +85,42 @@ async function openVideo(id) {
     window.open(url, '_blank', 'noopener');
   } catch {
     alert('Não foi possível abrir o vídeo.');
+  }
+}
+
+const FULL_MAX_BYTES = 2.8 * 1024 * 1024;
+
+/** Draws the image turned by 90° steps, at most maxSide on its longest side, as a JPEG. */
+function rotatedJpeg(bitmap, degrees, maxSide, quality) {
+  const scale = Math.min(1, maxSide / Math.max(bitmap.width, bitmap.height));
+  const w = Math.max(1, Math.round(bitmap.width * scale));
+  const h2 = Math.max(1, Math.round(bitmap.height * scale));
+  const quarter = Math.abs(degrees) % 180 === 90;
+  const canvas = document.createElement('canvas');
+  canvas.width = quarter ? h2 : w;
+  canvas.height = quarter ? w : h2;
+  const ctx = canvas.getContext('2d');
+  ctx.translate(canvas.width / 2, canvas.height / 2);
+  ctx.rotate((degrees * Math.PI) / 180);
+  ctx.drawImage(bitmap, -w / 2, -h2 / 2, w, h2);
+  return new Promise((resolve, reject) =>
+    canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('Não foi possível rodar a foto.'))), 'image/jpeg', quality),
+  );
+}
+
+/** Rotates a photo here in the browser and sends the result; the server keeps it under a new id. */
+async function rotatePhoto(id, degrees) {
+  const bitmap = await createImageBitmap(await (await call(`/api/admin/photos/${id}.jpg`)).blob());
+  try {
+    let full = await rotatedJpeg(bitmap, degrees, 2560, 0.9);
+    if (full.size > FULL_MAX_BYTES) full = await rotatedJpeg(bitmap, degrees, 1600, 0.82);
+    const thumb = await rotatedJpeg(bitmap, degrees, 480, 0.72);
+    const form = new FormData();
+    form.append('photo', full, 'photo.jpg');
+    form.append('thumb', thumb, 'thumb.jpg');
+    return (await call(`/api/admin/photos/${id}/rotate`, { method: 'POST', body: form })).json();
+  } finally {
+    bitmap.close();
   }
 }
 
@@ -348,6 +385,66 @@ function houseCommentsToggle(house) {
   return [toggle, box];
 }
 
+/** Opens or closes the photos of a house, under the house: rotate, hide or delete each one. */
+function housePhotosToggle(house) {
+  const box = h('div', { class: 'admin-house-comments', hidden: true });
+  const load = async () => {
+    fill(box, h('p', { class: 'muted', text: 'A carregar…' }));
+    try {
+      const { photos } = await getJson(`/api/admin/houses/${house.id}/photos`);
+      const thumbs = await Promise.all(photos.map((p) => photoThumb(p.id)));
+      const rotate = (p, degrees) => async (event) => {
+        const row = event.target.closest('.admin-actions');
+        row.querySelectorAll('button').forEach((b) => (b.disabled = true));
+        try {
+          await rotatePhoto(p.id, degrees);
+          toast('Foto rodada.');
+          load();
+        } catch (err) {
+          toast(err.message, 'error');
+          row.querySelectorAll('button').forEach((b) => (b.disabled = false));
+        }
+      };
+      fill(
+        box,
+        photos.length
+          ? photos.map((p, i) =>
+              h(
+                'div',
+                { class: 'admin-item' },
+                thumbs[i],
+                h(
+                  'div',
+                  { class: 'admin-item-body' },
+                  h('strong', { text: p.kind === 'video' ? 'Vídeo' : `Foto ${i + 1}` }),
+                  meta(p),
+                  p.kind === 'video'
+                    ? button('Ver vídeo', () => openVideo(p.id))
+                    : h(
+                        'div',
+                        { class: 'admin-actions' },
+                        button('Rodar ↺', rotate(p, -90)),
+                        button('Rodar ↻', rotate(p, 90)),
+                      ),
+                  moderationActions('photo', p, load),
+                ),
+              ),
+            )
+          : h('p', { class: 'muted', text: 'Sem fotos.' }),
+      );
+    } catch (err) {
+      fill(box, h('p', { class: 'muted', text: err.message }));
+    }
+  };
+  const toggle = button(`Fotos (${house.photo_count})`, () => {
+    box.hidden = !box.hidden;
+    toggle.setAttribute('aria-expanded', String(!box.hidden));
+    if (!box.hidden) load();
+  });
+  toggle.setAttribute('aria-expanded', 'false');
+  return [toggle, box];
+}
+
 function section(title, list, render) {
   return h(
     'section',
@@ -600,14 +697,17 @@ async function renderHouses(isCurrent) {
               meta(house),
               moderationActions('house', { ...house, house_id: house.id }, render),
               ...(() => {
+                const [photosToggle, photosBox] = housePhotosToggle(house);
                 const [toggle, box] = houseCommentsToggle(house);
                 return [
                   h(
                     'div',
                     { class: 'admin-actions' },
+                    photosToggle,
                     toggle,
                     house.status === 'visible' ? button('Comentar como Admin', () => adminCommentDialog(house, render), 'primary') : null,
                   ),
+                  photosBox,
                   box,
                 ];
               })(),
