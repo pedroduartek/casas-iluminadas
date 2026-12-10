@@ -355,6 +355,24 @@ describe('comments', () => {
     expect(block.status).toBe(400);
   });
 
+  it('lists every comment on a house for the admin, so old unreported ones can be deleted', async () => {
+    const id = await createHouse();
+    const auth = { 'Cf-Access-Jwt-Assertion': ADMIN_JWT };
+    const path = `/api/admin/houses/${id}/comments`;
+    for (const body of ['Primeiro comentário aqui', 'Segundo comentário aqui']) {
+      expect((await call(`/api/houses/${id}/comments`, { json: { body, turnstileToken: 't' } })).status).toBe(201);
+    }
+    expect((await call(path)).status).toBe(403);
+    const list = (await (await call(path, { headers: auth })).json()) as any;
+    expect(list.comments).toHaveLength(2);
+    expect(list.comments[0]).toMatchObject({ status: 'visible', report_count: 0, admin: 0 });
+
+    await call('/api/admin/moderate', { headers: auth, json: { type: 'comment', id: list.comments[0].id, action: 'delete' } });
+    const after = (await (await call(path, { headers: auth })).json()) as any;
+    expect(after.comments.map((c: any) => c.id)).toEqual([list.comments[1].id]);
+    expect((await getHouse(id)).comments).toHaveLength(1);
+  });
+
   it('refuses a short comment twice on one house but allows it on another', async () => {
     const id = await createHouse();
     const other = await createHouse();

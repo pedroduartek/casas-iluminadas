@@ -272,3 +272,9 @@ button.admin-tile:hover {
   white-space: pre-line;
   overflow-wrap: anywhere;
 }
+
+.admin-house-comments {
+  margin-top: 10px;
+  padding-left: 12px;
+  border-left: 3px solid var(--line);
+}

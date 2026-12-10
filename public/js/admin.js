@@ -309,6 +309,45 @@ async function adminCommentDialog(house, refresh) {
   }
 }
 
+/** Opens or closes the list of all comments on a house, under the house, each with its moderation buttons. */
+function houseCommentsToggle(house) {
+  const box = h('div', { class: 'admin-house-comments', hidden: true });
+  const load = async () => {
+    fill(box, h('p', { class: 'muted', text: 'A carregar…' }));
+    try {
+      const { comments } = await getJson(`/api/admin/houses/${house.id}/comments`);
+      fill(
+        box,
+        comments.length
+          ? comments.map((c) =>
+              h(
+                'div',
+                { class: 'admin-item' },
+                h(
+                  'div',
+                  { class: 'admin-item-body' },
+                  h('strong', { text: c.admin ? 'Admin (tu)' : c.author }),
+                  h('p', { text: c.body }),
+                  meta(c),
+                  moderationActions('comment', c, load),
+                ),
+              ),
+            )
+          : h('p', { class: 'muted', text: 'Sem comentários.' }),
+      );
+    } catch (err) {
+      fill(box, h('p', { class: 'muted', text: err.message }));
+    }
+  };
+  const toggle = button(`Comentários (${house.comment_count})`, () => {
+    box.hidden = !box.hidden;
+    toggle.setAttribute('aria-expanded', String(!box.hidden));
+    if (!box.hidden) load();
+  });
+  toggle.setAttribute('aria-expanded', 'false');
+  return [toggle, box];
+}
+
 function section(title, list, render) {
   return h(
     'section',
@@ -560,9 +599,18 @@ async function renderHouses(isCurrent) {
               }),
               meta(house),
               moderationActions('house', { ...house, house_id: house.id }, render),
-              house.status === 'visible'
-                ? h('div', { class: 'admin-actions' }, button('Comentar como Admin', () => adminCommentDialog(house, render), 'primary'))
-                : null,
+              ...(() => {
+                const [toggle, box] = houseCommentsToggle(house);
+                return [
+                  h(
+                    'div',
+                    { class: 'admin-actions' },
+                    toggle,
+                    house.status === 'visible' ? button('Comentar como Admin', () => adminCommentDialog(house, render), 'primary') : null,
+                  ),
+                  box,
+                ];
+              })(),
             ),
           ),
         ))

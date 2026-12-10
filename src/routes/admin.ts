@@ -221,6 +221,24 @@ async function deletePhotoFiles(env: Env, keys: string[]): Promise<void> {
 const STATUSES = new Set(['visible', 'hidden', 'deleted', 'all']);
 const PAGE_SIZE = 50;
 
+/** Every comment on one house that is not deleted, hidden ones too, newest first: to remove old ones nobody reported. */
+export async function adminHouseComments(env: Env, rawId: string): Promise<Response> {
+  const houseId = parseId(rawId);
+  const { results } = await env.DB.prepare(
+    `SELECT t.id, t.house_id, t.author, t.body, t.status, t.pending, t.approved, t.report_count, t.created_at, t.admin,
+            (SELECT GROUP_CONCAT(reason) FROM reports r WHERE r.target_type = 'comment' AND r.target_id = t.id) AS reasons,
+            (SELECT json_group_array(json_object('reason', r.reason, 'text', r.details, 'at', r.created_at)) FROM reports r
+              WHERE r.target_type = 'comment' AND r.target_id = t.id AND r.details != '') AS report_details,
+            EXISTS (SELECT 1 FROM blocked_networks b WHERE b.network_hash = t.creator_hash) AS blocked,
+            substr(t.creator_hash, 1, 8) AS network
+       FROM comments t WHERE t.house_id = ?1 AND t.status != 'deleted'
+      ORDER BY t.created_at DESC, t.id DESC LIMIT 500`,
+  )
+    .bind(houseId)
+    .all();
+  return json({ comments: results });
+}
+
 export async function adminHouses(req: Request, env: Env): Promise<Response> {
   const params = new URL(req.url).searchParams;
   const q = (params.get('q') ?? '').trim().slice(0, 80);
