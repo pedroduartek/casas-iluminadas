@@ -101,6 +101,8 @@ export async function adminQueue(req: Request, env: Env): Promise<Response> {
 
   const extra = (type: string) =>
     `(SELECT GROUP_CONCAT(reason) FROM reports r WHERE r.target_type = '${type}' AND r.target_id = t.id) AS reasons,
+     (SELECT json_group_array(json_object('reason', r.reason, 'text', r.details, 'at', r.created_at)) FROM reports r
+       WHERE r.target_type = '${type}' AND r.target_id = t.id AND r.details != '') AS report_details,
      EXISTS (SELECT 1 FROM reports r WHERE r.target_type = '${type}' AND r.target_id = t.id AND r.reason = 'other'
              AND r.reviewed = 0) AS owner_request,
      t.pending,

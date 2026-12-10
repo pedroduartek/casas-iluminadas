@@ -16,7 +16,7 @@ import { refreshHouseStats } from '../stats';
 import { requireActiveHouse } from './houses';
 import { verifyTurnstile } from '../turnstile';
 import { clientIp, clientNetwork, ID_PATTERN, newId, nowSeconds, privateHash, sha256Hex, wideNetworkOf } from '../util';
-import { assertHoneypotEmpty, assertNoContactSpam, cleanText, invalid, parseId } from '../validation';
+import { assertHoneypotEmpty, assertNoContactSpam, assertNoLinks, cleanText, invalid, parseId } from '../validation';
 
 /** Different devices on one network (a family, an office, a mobile carrier's shared IP) may each rate a house, up to this many. */
 export const MAX_RATINGS_PER_NETWORK = 3;
@@ -44,6 +44,8 @@ export function isReservedAuthor(name: string): boolean {
 }
 
 const DEVICE_ID = /^[A-Za-z0-9-]{16,64}$/;
+/** Optional text a person adds to a report; only the admin sees it. */
+export const REPORT_DETAILS_MAX = 300;
 const REPORT_REASONS = new Set(['inappropriate', 'people', 'not_seasonal', 'spam', 'wrong_location', 'other']);
 
 export const TARGET_TABLE = { house: 'houses', photo: 'photos', comment: 'comments' } as const;
@@ -187,6 +189,8 @@ export async function report(req: Request, env: Env): Promise<Response> {
   if (typeof body.reason !== 'string' || !REPORT_REASONS.has(body.reason)) {
     throw invalid('reason', 'Escolhe o motivo da denúncia.');
   }
+  const details = cleanText(body.details, { field: 'details', label: 'Detalhes', min: 0, max: REPORT_DETAILS_MAX, multiline: true });
+  assertNoLinks(details, 'details');
   const table = TARGET_TABLE[targetType];
   const houseIdSql = targetType === 'house' ? 'id' : 'house_id';
   const target = await env.DB.prepare(`SELECT ${houseIdSql} AS house_id FROM ${table} WHERE id = ?1 AND status = 'visible'`)
@@ -207,9 +211,9 @@ export async function report(req: Request, env: Env): Promise<Response> {
   const reporterHash = await privateHash(env, 'report', wideNetworkOf(clientIp(req)));
   const [inserted] = await env.DB.batch([
     env.DB.prepare(
-      `INSERT OR IGNORE INTO reports (target_type, target_id, reporter_hash, reason, created_at)
-       VALUES (?1, ?2, ?3, ?4, ?5)`,
-    ).bind(targetType, targetId, reporterHash, body.reason, nowSeconds()),
+      `INSERT OR IGNORE INTO reports (target_type, target_id, reporter_hash, reason, details, created_at)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6)`,
+    ).bind(targetType, targetId, reporterHash, body.reason, details, nowSeconds()),
     env.DB.prepare(
       `UPDATE ${table} SET report_count = (SELECT COUNT(*) FROM reports WHERE target_type = ?1 AND target_id = ?2)
         WHERE id = ?2`,

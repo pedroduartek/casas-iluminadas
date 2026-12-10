@@ -64,6 +64,14 @@ export function assertNoContactSpam(text: string, field: string): void {
   }
 }
 
+/** Report details may carry an email or phone (an owner asking to be contacted), but no links. */
+export function assertNoLinks(text: string, field: string): void {
+  const withoutEmails = text.replace(new RegExp(EMAIL_LIKE.source, 'gi'), ' ');
+  if (URL_LIKE.test(withoutEmails) || DISGUISED_URL.test(withoutEmails)) {
+    throw invalid(field, 'Não são permitidos links.');
+  }
+}
+
 export function parseCoordinate(input: unknown, kind: 'lat' | 'lng'): number {
   let value = NaN;
   if (typeof input === 'number') value = input;

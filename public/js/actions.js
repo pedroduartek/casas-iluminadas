@@ -18,7 +18,14 @@ const reasons = (season) => [
 const TYPE_LABEL = { house: 'esta casa', photo: 'esta foto', comment: 'este comentário' };
 
 export async function reportDialog(type, id, season) {
-  const reason = await openDialog((close) => {
+  const answer = await openDialog((close) => {
+    const details = h('textarea', {
+      id: 'report-details',
+      name: 'details',
+      maxlength: 300,
+      rows: 3,
+      placeholder: 'Explica o que se passa. Se és o dono e queres ser contactado, podes deixar o teu email ou telefone.',
+    });
     const form = h(
       'form',
       { class: 'dialog-body', method: 'dialog' },
@@ -32,6 +39,9 @@ export async function reportDialog(type, id, season) {
           h('label', { class: 'choice' }, h('input', { type: 'radio', name: 'reason', value, required: i === 0 }), h('span', { text: label })),
         ),
       ),
+      h('label', { class: 'field', for: 'report-details' }, h('span', { class: 'field-label', text: 'Detalhes (opcional)' })),
+      details,
+      h('p', { class: 'hint', text: 'Só a administração do site vê este texto.' }),
       h(
         'div',
         { class: 'button-row' },
@@ -42,14 +52,14 @@ export async function reportDialog(type, id, season) {
     form.addEventListener('submit', (event) => {
       event.preventDefault();
       const value = new FormData(form).get('reason');
-      if (value) close(String(value));
+      if (value) close({ reason: String(value), details: details.value });
     });
     return form;
   });
-  if (!reason) return false;
+  if (!answer) return false;
   try {
     const turnstileToken = await getTurnstileToken('report');
-    await api.report({ type, id, reason, turnstileToken });
+    await api.report({ type, id, reason: answer.reason, details: answer.details, turnstileToken });
     toast('Obrigado. A denúncia foi registada.');
     return true;
   } catch (err) {

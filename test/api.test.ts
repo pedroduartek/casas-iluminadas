@@ -430,6 +430,26 @@ describe('reports and moderation', () => {
     expect((await call(`/photos/${photoId}.jpg`)).status).toBe(404);
   });
 
+  it('keeps the text people add to a report for the admin, with contacts but no links', async () => {
+    const id = await createHouse();
+    const auth = { 'Cf-Access-Jwt-Assertion': ADMIN_JWT };
+    const link = await call('/api/reports', { json: { type: 'house', id, reason: 'other', details: 'Vejam www.loja.pt', turnstileToken: 't' } });
+    expect(link.status).toBe(400);
+    const tooLong = await call('/api/reports', { json: { type: 'house', id, reason: 'other', details: 'a'.repeat(301), turnstileToken: 't' } });
+    expect(tooLong.status).toBe(400);
+
+    const details = 'Sou o dono, retirem por favor. Contacto: dono@gmail.com ou 912 345 678';
+    const ok = await call('/api/reports', { json: { type: 'house', id, reason: 'other', details, turnstileToken: 't' } });
+    expect(ok.status).toBe(200);
+    expect((await call('/api/reports', { json: { type: 'house', id, reason: 'spam', turnstileToken: 't' } })).status).toBe(200);
+
+    const queue = (await (await call('/api/admin/queue?view=reported', { headers: auth })).json()) as any;
+    const house = queue.houses.find((h: any) => h.id === id);
+    expect(JSON.parse(house.report_details)).toEqual([{ reason: 'other', text: details, at: expect.any(Number) }]);
+    // Leaves the shared reported queue as it found it.
+    await call('/api/admin/moderate', { headers: auth, json: { type: 'house', id, action: 'delete' } });
+  });
+
   it('rejects unknown report reasons and targets', async () => {
     expect((await call('/api/reports', { json: { type: 'house', id: 'AAAAAAAAAAAA', reason: 'spam', turnstileToken: 't' } })).status).toBe(404);
     expect((await call('/api/reports', { json: { type: 'user', id: 'AAAAAAAAAAAA', reason: 'spam', turnstileToken: 't' } })).status).toBe(400);

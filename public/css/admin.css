@@ -255,3 +255,20 @@ button.admin-tile:hover {
 .admin-pager {
   margin-top: 12px;
 }
+
+.admin-report-details {
+  margin: 6px 0 0;
+  padding: 0 0 0 12px;
+  border-left: 3px solid var(--line);
+  list-style: none;
+}
+
+.admin-report-details li + li {
+  margin-top: 6px;
+}
+
+.admin-report-details p {
+  margin: 2px 0 0;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}

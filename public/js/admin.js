@@ -105,7 +105,26 @@ function meta(item) {
     plural(item.report_count, 'denúncia', 'denúncias') + (item.reasons ? ` (${reasons(item)})` : ''),
     item.network ? `rede ${item.network}${item.blocked ? ' (bloqueada)' : ''}` : null,
   ];
-  return h('p', { class: 'admin-meta', text: parts.filter(Boolean).join(' · ') });
+  const meta = h('p', { class: 'admin-meta', text: parts.filter(Boolean).join(' · ') });
+  let details = [];
+  try {
+    details = item.report_details ? JSON.parse(item.report_details) : [];
+  } catch {
+    details = [];
+  }
+  if (details.length === 0) return meta;
+  return h(
+    'div',
+    {},
+    meta,
+    h(
+      'ul',
+      { class: 'admin-report-details' },
+      details.map((d) =>
+        h('li', {}, h('span', { class: 'admin-meta', text: `${REASON_LABELS[d.reason] ?? d.reason} · ${formatDate(d.at)}` }), h('p', { text: d.text })),
+      ),
+    ),
+  );
 }
 
 function button(label, onclick, kind = 'secondary') {
