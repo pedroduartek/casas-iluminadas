@@ -23,6 +23,13 @@ export function onHousesChanged(fn) {
 }
 
 const PIN_SIZE = 42;
+// Houses this close to the map's center that are off screen get an arrow on the map's edge.
+const NEARBY_M = 5000;
+// Clear of the strings of lights that hang over the top and bottom of the map.
+const EDGE_INSET_X = 30;
+const EDGE_INSET_Y = 46;
+let edgeLayer;
+const edgeArrows = new Map();
 
 // A Christmas tree or a Halloween pumpkin, decorated by how loved the house is (CSS shows the active season's).
 const pinIcon = (rated, level = 1) =>
@@ -57,6 +64,9 @@ export function initMap(openHouse) {
   });
   map.addLayer(cluster);
 
+  edgeLayer = L.DomUtil.create('div', 'edge-arrows', map.getContainer());
+  L.DomEvent.disableClickPropagation(edgeLayer);
+  map.on('move zoom resize', updateEdgeArrows);
   map.on('moveend', scheduleLoad);
   loadHouses();
 
@@ -100,7 +110,8 @@ function scheduleLoad() {
 }
 
 async function loadHouses() {
-  const bounds = map.getBounds().pad(0.3);
+  // Also the whole 5 km around the center, so the edge arrows know about houses off screen.
+  const bounds = map.getBounds().pad(0.3).extend(map.getCenter().toBounds(NEARBY_M * 2));
   const bbox = [
     Math.max(-180, bounds.getWest()),
     Math.max(-90, bounds.getSouth()),
@@ -156,7 +167,56 @@ function setHouses(list) {
   }
   if (toRemove.length) cluster.removeLayers(toRemove);
   if (toAdd.length) cluster.addLayers(toAdd);
+  updateEdgeArrows();
   listeners.forEach((fn) => fn());
+}
+
+/** One arrow per house within 5 km of the center that the current view leaves out, on the edge towards it. */
+function updateEdgeArrows() {
+  if (!edgeLayer) return;
+  const size = map.getSize();
+  const center = map.getCenter();
+  const view = map.getBounds();
+  const cx = size.x / 2;
+  const cy = size.y / 2;
+  const seen = new Set();
+  for (const house of state.houses.values()) {
+    const at = L.latLng(house.lat, house.lng);
+    const meters = center.distanceTo(at);
+    if (view.contains(at) || meters > NEARBY_M) continue;
+    const p = map.latLngToContainerPoint(at);
+    const dx = p.x - cx;
+    const dy = p.y - cy;
+    const t = Math.min((cx - EDGE_INSET_X) / Math.max(Math.abs(dx), 1e-6), (cy - EDGE_INSET_Y) / Math.max(Math.abs(dy), 1e-6));
+    const angle = (Math.atan2(dy, dx) * 180) / Math.PI;
+    const level = decorationLevel(house);
+    const label = `${house.title}, a ${(meters / 1000).toLocaleString('pt-PT', { maximumFractionDigits: 1 })} km`;
+    let el = edgeArrows.get(house.id);
+    if (!el) {
+      el = h('button', { type: 'button', class: 'edge-arrow', onclick: () => onOpenHouse(house.id) });
+      el.append(h('span', { class: 'edge-pointer' }), h('span', { class: 'edge-pin pin' }));
+      edgeArrows.set(house.id, el);
+      edgeLayer.append(el);
+    }
+    const look = `${level}${house.ratingCount > 0 ? 'r' : ''}`;
+    if (el.dataset.look !== look) {
+      el.dataset.look = look;
+      const pin = el.querySelector('.edge-pin');
+      pin.className = `edge-pin pin pin-level-${level}${house.ratingCount > 0 ? ' pin-rated' : ''}`;
+      pin.innerHTML = `<svg viewBox="-1 -2 26 26" aria-hidden="true">${treeSvg(level)}${pumpkinSvg(level)}</svg>`;
+    }
+    el.title = label;
+    el.setAttribute('aria-label', label);
+    el.style.transform = `translate(${cx + dx * t}px, ${cy + dy * t}px)`;
+    el.firstChild.style.transform = `rotate(${angle}deg)`;
+    seen.add(house.id);
+  }
+  for (const [id, el] of edgeArrows) {
+    if (!seen.has(id)) {
+      el.remove();
+      edgeArrows.delete(id);
+    }
+  }
 }
 
 /** Keeps the list and markers in step after a change made in this browser. */

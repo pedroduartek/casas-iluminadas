@@ -430,6 +430,67 @@ svg {
   stroke-width: 3;
 }
 
+/* Houses within 5 km that the view leaves out: a small pin on the edge, its arrow pointing at the house. */
+.edge-arrows {
+  position: absolute;
+  inset: 0;
+  z-index: 650;
+  pointer-events: none;
+}
+
+body:not([data-view='map']) .edge-arrows,
+body.picking .edge-arrows {
+  display: none;
+}
+
+.edge-arrow {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 34px;
+  height: 34px;
+  margin: -17px 0 0 -17px;
+  padding: 0;
+  border: 1px solid rgba(var(--glow-rgb), 0.55);
+  border-radius: 50%;
+  background: rgba(var(--bar-rgb), 0.85);
+  box-shadow: 0 0 10px rgba(var(--glow-rgb), 0.45);
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.edge-arrow .edge-pin {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+}
+
+.edge-arrow .edge-pin svg {
+  width: 26px;
+  height: 26px;
+  filter: none;
+}
+
+.edge-pointer {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 0;
+  height: 0;
+}
+
+.edge-pointer::after {
+  content: '';
+  position: absolute;
+  left: 18px;
+  top: -6px;
+  border-left: 9px solid var(--gold);
+  border-top: 6px solid transparent;
+  border-bottom: 6px solid transparent;
+  filter: drop-shadow(0 0 3px rgba(var(--glow-rgb), 0.9));
+}
+
 /* ---------- location picker ---------- */
 
 /* The new house's pin (Leaflet marker): its tip is the point. Tapped or dragged while picking. */
