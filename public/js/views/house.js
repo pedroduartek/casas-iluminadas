@@ -6,7 +6,7 @@ import { focusHouse, upsertHouse } from '../map.js';
 import { lightsText } from '../hours.js';
 import { getTurnstileToken } from '../turnstile.js';
 import { confirmDialog, fill, formatDate, h, icon, starsRow, storageGet, storageSet, toast } from '../ui.js';
-import { closingText, everySecond, prizeTitle, sharePrize, timeLeft } from '../contest.js';
+import { closingText, everySecond, placeText, resultTitle, sharePrize, timeLeft } from '../contest.js';
 import { season } from '../season.js';
 
 function deviceId() {
@@ -51,8 +51,8 @@ export async function renderHouse(panel, id, { close, reload, keepView = false, 
   }
   if (!isCurrent()) return;
   const { house, photos, comments, contest } = data;
-  const won = Boolean(contest?.closed && contest.winner);
-  const winnerHouse = { ...house, cover: photos[0]?.id ?? null };
+  // Where it finished in its year's contest (kept for houses of earlier years too).
+  const result = data.result;
   const viewsText = (n) => `${n} ${n === 1 ? 'visita' : 'visitas'}`;
   const viewsLabel = h('span', { text: viewsText(house.views) });
   const viewsBadge = h('span', { class: 'views' }, icon('eye'), viewsLabel);
@@ -67,7 +67,10 @@ export async function renderHouse(panel, id, { close, reload, keepView = false, 
 
   fill(panel,
     h('div', { class: 'sheet-head' }, h('h1', { text: house.title }), closeButton(close)),
-    won ? h('p', { class: 'prize-badge' }, icon('star'), h('span', { text: prizeTitle(house.season, contest.year) })) : null,
+    // This year's badge opens the ranking; an earlier year's ranking is no longer published.
+    result
+      ? h(house.inSeason ? 'a' : 'p', { class: 'prize-badge', href: house.inSeason ? '/ranking' : null, 'data-link': house.inSeason }, icon('star'), h('span', { text: resultTitle(result) }))
+      : null,
     house.address ? h('p', { class: 'address' }, icon('pin'), h('span', { text: house.address })) : null,
     lightsText(house.lightsOn, house.lightsOff) ? h('p', { class: 'address' }, icon('clock'), h('span', { text: lightsText(house.lightsOn, house.lightsOff) })) : null,
     h('div', { class: 'rating-line' }, starsRow(house.rating, house.ratingCount), viewsBadge),
@@ -86,12 +89,12 @@ export async function renderHouse(panel, id, { close, reload, keepView = false, 
         h('span', { text: 'Ir para lá' }),
       );
     })(),
-    won
+    result
       ? h(
           'button',
-          { type: 'button', class: 'button primary prize-share', onclick: () => sharePrize({ season: house.season, year: contest.year, house: winnerHouse }) },
+          { type: 'button', class: 'button primary prize-share', onclick: () => sharePrize({ ...result, house }) },
           icon('share'),
-          'Partilhar a vitória',
+          result.place === 1 ? 'Partilhar a vitória' : `Partilhar o ${placeText(result.place)}`,
         )
       : null,
     h(

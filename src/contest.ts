@@ -2,7 +2,7 @@
 // and the best rated house of the season is announced at once. The winner is worked out by the
 // first request after the close (or the daily cron) and stored, so later moderation never changes it.
 import type { Env } from './env';
-import { HttpError } from './http';
+import { HttpError, json } from './http';
 import { getSettings, type Season } from './settings';
 import { nowSeconds } from './util';
 
@@ -100,9 +100,34 @@ export async function assertRatingsOpen(env: Env, now = nowSeconds()): Promise<v
   }
 }
 
-const winnerKey = (season: Season, year: number) => `contest_winner_${season}_${year}`;
+const rankedKey = (season: Season, year: number) => `contest_ranked_${season}_${year}`;
 
-interface WinnerRow {
+/** Freezes the ranking the first time it is asked for after the close. Safe to call any number of times. */
+async function freezeRanking(env: Env, season: Season, year: number): Promise<void> {
+  const key = rankedKey(season, year);
+  if (await env.DB.prepare(`SELECT 1 AS done FROM settings WHERE key = ?1`).bind(key).first()) return;
+  // One transaction: a second request racing this one finds the marker and inserts nothing.
+  // Ratings waiting for review do not count: they are already left out of rating_sum and rating_count.
+  await env.DB.batch([
+    env.DB.prepare(
+      `INSERT OR IGNORE INTO contest_results (season, year, rank, house_id, rating_sum, rating_count)
+       SELECT ?1, ?2,
+              ROW_NUMBER() OVER (ORDER BY (rating_sum + ?3) / (rating_count + ?4) DESC, rating_count DESC, created_at ASC, id ASC),
+              id, rating_sum, rating_count
+         FROM houses
+        WHERE status = 'visible' AND season = ?1 AND season_year = ?2 AND rating_count > 0
+          AND NOT EXISTS (SELECT 1 FROM settings WHERE key = ?5)`,
+    ).bind(season, year, PRIOR_RATING * PRIOR_WEIGHT, PRIOR_WEIGHT, key),
+    env.DB.prepare(`INSERT OR IGNORE INTO settings (key, value, updated_at) VALUES (?1, '1', ?2)`).bind(key, nowSeconds()),
+  ]);
+}
+
+export interface RankedHouse extends ContestWinner {
+  place: number;
+}
+
+interface RankedRow {
+  place: number;
   id: string;
   title: string;
   address: string | null;
@@ -111,49 +136,69 @@ interface WinnerRow {
   rating_count: number;
 }
 
-/** Reads the stored winner, or works it out and stores it the first time. */
-async function decideWinner(env: Env, season: Season, year: number): Promise<ContestWinner | null> {
-  const key = winnerKey(season, year);
-  const stored = await env.DB.prepare(`SELECT value FROM settings WHERE key = ?1`).bind(key).first<{ value: string }>();
-  if (stored) return parseWinner(stored.value);
-
-  // Ratings waiting for review do not count: they are already left out of rating_sum and rating_count.
-  const row = await env.DB.prepare(
-    `SELECT id, title, address, cover_photo_id, rating_sum, rating_count FROM houses
-      WHERE status = 'visible' AND season = ?1 AND season_year = ?2 AND rating_count > 0
-      ORDER BY (rating_sum + ?3) / (rating_count + ?4) DESC, rating_count DESC, created_at ASC, id ASC
-      LIMIT 1`,
+/** The frozen ranking, counted over the houses still visible (a removed house leaves no gap). */
+export async function contestRanking(env: Env, season: Season, year: number, limit = 5000): Promise<RankedHouse[]> {
+  await freezeRanking(env, season, year);
+  const { results } = await env.DB.prepare(
+    `SELECT ROW_NUMBER() OVER (ORDER BY r.rank) AS place, h.id, h.title, h.address, h.cover_photo_id, r.rating_sum, r.rating_count
+       FROM contest_results r JOIN houses h ON h.id = r.house_id
+      WHERE r.season = ?1 AND r.year = ?2 AND h.status = 'visible'
+      ORDER BY r.rank
+      LIMIT ?3`,
   )
-    .bind(season, year, PRIOR_RATING * PRIOR_WEIGHT, PRIOR_WEIGHT)
-    .first<WinnerRow>();
-  const winner: ContestWinner | null = row
-    ? {
-        id: row.id,
-        title: row.title,
-        address: row.address,
-        cover: row.cover_photo_id,
-        rating: Math.round((row.rating_sum / row.rating_count) * 10) / 10,
-        ratingCount: row.rating_count,
-      }
-    : null;
-  // Two first requests at once may both get here; the first write wins and both read it back.
-  await env.DB.prepare(`INSERT OR IGNORE INTO settings (key, value, updated_at) VALUES (?1, ?2, ?3)`)
-    .bind(key, JSON.stringify(winner), nowSeconds())
-    .run();
-  const saved = await env.DB.prepare(`SELECT value FROM settings WHERE key = ?1`).bind(key).first<{ value: string }>();
-  return saved ? parseWinner(saved.value) : winner;
+    .bind(season, year, limit)
+    .all<RankedRow>();
+  return results.map((r) => ({
+    place: r.place,
+    id: r.id,
+    title: r.title,
+    address: r.address,
+    cover: r.cover_photo_id,
+    rating: Math.round((r.rating_sum / r.rating_count) * 10) / 10,
+    ratingCount: r.rating_count,
+  }));
 }
 
-function parseWinner(value: string): ContestWinner | null {
-  try {
-    const parsed = JSON.parse(value) as ContestWinner | null;
-    return parsed && typeof parsed.id === 'string' ? parsed : null;
-  } catch {
-    return null;
-  }
+async function decideWinner(env: Env, season: Season, year: number): Promise<ContestWinner | null> {
+  const [first] = await contestRanking(env, season, year, 1);
+  if (!first) return null;
+  const { place: _place, ...winner } = first;
+  return winner;
 }
 
-/** For the daily cron: stores the winner even if nobody visits right after the close. */
+export interface HouseResult {
+  season: Season;
+  year: number;
+  place: number;
+  total: number;
+}
+
+/** Where a house finished in its contest, if it was ranked. Kept for good: old links still show it. */
+export async function houseResult(env: Env, houseId: string): Promise<HouseResult | null> {
+  return env.DB.prepare(
+    `WITH mine AS (SELECT season, year FROM contest_results WHERE house_id = ?1 ORDER BY year DESC LIMIT 1),
+          ranked AS (
+            SELECT r.house_id, r.season, r.year,
+                   ROW_NUMBER() OVER (ORDER BY r.rank) AS place, COUNT(*) OVER () AS total
+              FROM contest_results r JOIN mine ON r.season = mine.season AND r.year = mine.year
+              JOIN houses h ON h.id = r.house_id
+             WHERE h.status = 'visible')
+     SELECT season, year, place, total FROM ranked WHERE house_id = ?1`,
+  )
+    .bind(houseId)
+    .first<HouseResult>();
+}
+
+/** GET /api/ranking: the frozen ranking of the current contest, once it has closed. */
+export async function rankingResponse(env: Env): Promise<Response> {
+  const contest = await currentContest(env);
+  if (!contest) return json({ contest: null, houses: [] }, 200, { 'Cache-Control': 'public, max-age=60' });
+  const houses = contest.closed ? await contestRanking(env, contest.season, contest.year) : [];
+  const { winner: _winner, ...summary } = contest;
+  return json({ contest: summary, houses }, 200, { 'Cache-Control': 'public, max-age=60' });
+}
+
+/** For the daily cron: freezes the ranking even if nobody visits right after the close. */
 export async function settleContest(env: Env): Promise<void> {
   await currentContest(env);
 }

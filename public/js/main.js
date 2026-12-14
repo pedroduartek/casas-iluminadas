@@ -8,6 +8,7 @@ import { renderAdd } from './views/add.js';
 import { renderHome } from './views/home.js';
 import { closeViewer, renderHouse } from './views/house.js';
 import { renderList } from './views/list.js';
+import { renderRanking } from './views/ranking.js';
 
 const panel = document.getElementById('panel');
 let cleanup = null;
@@ -65,6 +66,12 @@ function route() {
     document.body.dataset.view = 'page';
     cleanup = renderList(panel, ctx);
     document.title = pageTitle('Lista');
+  } else if (path === '/ranking') {
+    setActiveNav('');
+    panel.className = 'panel page';
+    document.body.dataset.view = 'page';
+    renderRanking(panel, ctx);
+    document.title = pageTitle('Ranking');
   } else if (path === '/nova') {
     setActiveNav('add');
     // A full page over the map; the map shows only while choosing the place.
@@ -167,7 +174,7 @@ async function awaitWinner() {
       config = next;
       showContest(next.contest);
       // The front page and house pages show the result; the map and forms are left alone.
-      if (location.pathname === '/' || location.pathname.startsWith('/casa/')) route();
+      if (location.pathname === '/' || location.pathname === '/ranking' || location.pathname.startsWith('/casa/')) route();
       return;
     } catch {
       // Try again on the next round.

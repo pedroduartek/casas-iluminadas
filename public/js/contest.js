@@ -43,6 +43,14 @@ export function prizeTitle(season, year) {
   return `${textFor(season).prize} de ${year}`;
 }
 
+/** "2.º lugar" */
+export const placeText = (place) => `${place}.º lugar`;
+
+/** What a ranked house won: the prize for the first, its place for the others. */
+export function resultTitle({ season, year, place, total }) {
+  return place === 1 ? prizeTitle(season, year) : `${placeText(place)} entre ${total} casas · ${textFor(season).name} ${year}`;
+}
+
 /**
  * Calls tick now and every second until the close (the last call has done = true), while alive() holds.
  */
@@ -132,8 +140,8 @@ function star(ctx, cx, cy, r) {
   ctx.fill();
 }
 
-/** Draws the winner's picture (1080 × 1350, the portrait size Instagram, Facebook and WhatsApp all show whole). */
-export async function prizeImage({ season, year, house, photo }) {
+/** Draws a ranked house's picture (1080 × 1350, the portrait size Instagram, Facebook and WhatsApp all show whole). */
+export async function prizeImage({ season, year, house, photo, place = 1, total = 1 }) {
   const look = LOOK[season] ?? LOOK.christmas;
   const t = textFor(season);
   await Promise.all([
@@ -187,10 +195,10 @@ export async function prizeImage({ season, year, house, photo }) {
   ctx.fillStyle = look.gold;
   ctx.font = '700 30px "Source Sans 3", system-ui, sans-serif';
   ctx.letterSpacing = '6px';
-  ctx.fillText(`VENCEDORA ${year}`, W / 2, 262);
+  ctx.fillText(place === 1 ? `VENCEDORA ${year}` : `CONCURSO DE ${t.name.toUpperCase()} ${year}`, W / 2, 262);
   ctx.letterSpacing = '0px';
   ctx.fillStyle = look.text;
-  const prize = prizeTitle(season, year);
+  const prize = place === 1 ? prizeTitle(season, year) : `${placeText(place)} entre ${total} casas`;
   fitText(ctx, prize, W - 160, 64, (s) => `italic 700 ${s}px "Playfair Display", Georgia, serif`);
   ctx.fillText(prize, W / 2, 336);
 
@@ -297,30 +305,33 @@ const slug = (text) =>
     .slice(0, 40) || 'casa';
 
 /**
- * Shows the winner's picture with Share (phones: straight to WhatsApp, Instagram, Facebook…) and
- * Download (computers, or to post it by hand).
+ * Shows a ranked house's picture with Share (phones: straight to WhatsApp, Instagram, Facebook…) and
+ * Download (computers, or to post it by hand). Without a place it is the winner.
  */
-export async function sharePrize({ season, year, house }) {
+export async function sharePrize({ season, year, house, place = 1, total = 1 }) {
   const url = `${location.origin}/casa/${house.id}`;
   let blob;
   try {
-    blob = await prizeImage({ season, year, house, photo: await winnerPhoto(house.id) });
+    blob = await prizeImage({ season, year, house, place, total, photo: await winnerPhoto(house.id) });
   } catch {
     toast('Não foi possível preparar a imagem.', 'error');
     return;
   }
-  const name = `${slug(house.title)}-${year}.jpg`;
+  const name = `${slug(house.title)}-${year}${place === 1 ? '' : `-${place}-lugar`}.jpg`;
   const file = new File([blob], name, { type: 'image/jpeg' });
   const preview = URL.createObjectURL(blob);
-  const text = `${prizeTitle(season, year)}: ${house.title}. Vê no mapa: ${url}`;
+  const text =
+    place === 1
+      ? `${prizeTitle(season, year)}: ${house.title}. Vê no mapa: ${url}`
+      : `${house.title} ficou em ${placeText(place)} no concurso de ${textFor(season).name} ${year} das Casas Iluminadas. Vê no mapa: ${url}`;
   const canShareFile = Boolean(navigator.canShare?.({ files: [file] }));
 
   await openDialog((close) =>
     h(
       'div',
       { class: 'dialog-body prize-dialog' },
-      h('h2', { text: 'Partilhar a vencedora' }),
-      h('img', { class: 'prize-preview', src: preview, alt: `${prizeTitle(season, year)}: ${house.title}`, width: W, height: H }),
+      h('h2', { text: place === 1 ? 'Partilhar a vencedora' : `Partilhar o ${placeText(place)}` }),
+      h('img', { class: 'prize-preview', src: preview, alt: `${resultTitle({ season, year, place, total })}: ${house.title}`, width: W, height: H }),
       h(
         'div',
         { class: 'button-row' },

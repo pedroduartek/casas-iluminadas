@@ -103,6 +103,7 @@ function contestSection(contest, isCurrent) {
       h('a', { href: `/casa/${w.id}`, 'data-link': true, class: 'button secondary' }, icon('house'), 'Ver a casa'),
       h('button', { type: 'button', class: 'button primary', onclick: () => sharePrize({ season: contest.season, year: contest.year, house: w }) }, icon('share'), 'Partilhar a vencedora'),
     ),
+    h('a', { class: 'contest-ranking-link', href: '/ranking', 'data-link': true }, 'Ver o ranking completo'),
   );
 }
 

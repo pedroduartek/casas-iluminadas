@@ -1,5 +1,5 @@
 import type { Env } from '../env';
-import { currentContest, currentEdition, PRIOR_RATING, PRIOR_WEIGHT, seasonYear } from '../contest';
+import { currentContest, currentEdition, houseResult, PRIOR_RATING, PRIOR_WEIGHT } from '../contest';
 import { logActivity } from '../activity';
 import { addPhotoBytes, assertPhotoBudget } from '../budget';
 import { HttpError, json, readMultipart } from '../http';
@@ -225,6 +225,8 @@ export async function getHouse(env: Env, rawId: string): Promise<Response> {
       inSeason: current,
     },
     contest: current ? contestForHouse(await currentContest(env, season), house.id) : null,
+    // Where it finished in its year's contest, also for houses of earlier years opened from old links.
+    result: await houseResult(env, house.id),
     photos: (photos?.results ?? []) as { id: string; width: number; height: number; kind: string; mime: string }[],
     comments: (
       (comments?.results ?? []) as { id: string; author: string; body: string; created_at: number; avatar: number; admin: number }[]

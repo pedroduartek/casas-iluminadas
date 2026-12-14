@@ -2858,3 +2858,64 @@ body:not([data-view='map']) .contest-pill,
 body.picking .contest-pill {
   display: none;
 }
+
+/* ---------- contest ranking ---------- */
+
+a.prize-badge {
+  text-decoration: none;
+}
+
+.contest-ranking-link {
+  display: inline-block;
+  margin-top: 14px;
+  color: var(--gold);
+  font-weight: 700;
+}
+
+.ranking-lead {
+  margin: 0 0 8px;
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+.ranking-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border-bottom: 1px solid var(--line);
+}
+
+.ranking-row .house-card {
+  flex: 1;
+  min-width: 0;
+  border-bottom: none;
+}
+
+.ranking-place {
+  flex: none;
+  width: 40px;
+  font-family: var(--font-display);
+  font-size: 1.3rem;
+  font-weight: 800;
+  text-align: center;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.podium .ranking-place {
+  color: var(--title);
+  font-size: 1.55rem;
+}
+
+.podium-1 .house-card img {
+  box-shadow: 0 0 0 2px var(--gold), 0 0 16px rgba(var(--glow-rgb), 0.45);
+}
+
+.ranking-share .icon {
+  fill: var(--gold);
+}
+
+.ranking-foot {
+  margin: 14px 0 0;
+  font-size: 0.85rem;
+}

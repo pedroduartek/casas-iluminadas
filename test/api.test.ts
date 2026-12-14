@@ -1420,7 +1420,8 @@ describe('visitor activity log', () => {
 
 describe('contest', () => {
   afterEach(async () => {
-    await testEnv.DB.prepare(`DELETE FROM settings WHERE key LIKE 'contest_winner_%'`).run();
+    await testEnv.DB.prepare(`DELETE FROM settings WHERE key LIKE 'contest_ranked_%'`).run();
+    await testEnv.DB.prepare(`DELETE FROM contest_results`).run();
     await testEnv.DB.prepare(`UPDATE settings SET value = 'christmas' WHERE key = 'season'`).run();
   });
 
@@ -1478,6 +1479,44 @@ describe('contest', () => {
     expect(page).toContain('A casa mais iluminada de 2026: A casa das renas');
     const home = await (await call('/', { origin: null })).text();
     expect(home).toContain('Já conhecemos a casa mais iluminada de 2026.');
+  });
+
+  it('publishes the whole ranking and every ranked house keeps its place, also by old links', async () => {
+    setClock(Date.UTC(2026, 11, 20, 18));
+    // Only this test's houses take part: earlier tests' houses are moved to last year.
+    await testEnv.DB.prepare(`UPDATE houses SET season_year = 2025`).run();
+    const ids: string[] = [];
+    const stars = [5, 4, 3];
+    for (const [n, title] of ['Primeira', 'Segunda', 'Terceira'].entries()) {
+      const id = await createHouse({ title: `A ${title}` });
+      ids.push(id);
+      for (let i = 0; i < 6; i++) await rate(id, stars[n]!, `device-rank${n}-${String(i).padStart(10, '0')}`);
+    }
+    const unrated = await createHouse({ title: 'Sem votos' });
+    expect(((await (await call('/api/ranking')).json()) as any).houses).toEqual([]);
+
+    setClock(closingTime('christmas', 2026) * 1000 + 60_000);
+    const ranking = (await (await call('/api/ranking')).json()) as any;
+    expect(ranking.contest).toMatchObject({ closed: true, year: 2026, season: 'christmas' });
+    expect(ranking.houses.map((h: any) => [h.place, h.id])).toEqual([[1, ids[0]], [2, ids[1]], [3, ids[2]]]);
+    expect(ranking.houses[1]).toMatchObject({ title: 'A Segunda', rating: 4, ratingCount: 6 });
+    expect((await getHouse(ids[1]!)).result).toEqual({ season: 'christmas', year: 2026, place: 2, total: 3 });
+    expect((await getHouse(unrated)).result).toBeNull();
+    const page = await (await call(`/casa/${ids[1]}`, { origin: null })).text();
+    expect(page).toContain('2.º lugar no concurso de Natal 2026: A Segunda');
+    const rankingPage = await (await call('/ranking', { origin: null })).text();
+    expect(rankingPage).toContain('Ranking do concurso de Natal 2026');
+
+    // A house the admin removes after the close leaves no gap; the others move up.
+    await testEnv.DB.prepare(`UPDATE houses SET status = 'deleted' WHERE id = ?1`).bind(ids[0]).run();
+    const after = (await (await call('/api/ranking')).json()) as any;
+    expect(after.houses.map((h: any) => [h.place, h.id])).toEqual([[1, ids[1]], [2, ids[2]]]);
+    expect((await config()).winner.id).toBe(ids[1]);
+
+    // A year later the house is off the map but still shows where it finished.
+    setClock(Date.UTC(2027, 10, 20));
+    expect((await getHouse(ids[2]!)).house.inSeason).toBe(false);
+    expect((await getHouse(ids[2]!)).result).toMatchObject({ year: 2026, place: 2, total: 2 });
   });
 
   it('announces the Halloween winner on the 31st of October', async () => {
