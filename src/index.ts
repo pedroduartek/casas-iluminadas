@@ -21,7 +21,7 @@ import {
   adminUpdateSettings,
   requireAdmin,
 } from './routes/admin';
-import { currentContest, rankingResponse, settleContest } from './contest';
+import { contestPreview, currentContest, rankingResponse, settleContest } from './contest';
 import { getSettings } from './settings';
 import { isSharePage, sharePage } from './share';
 import { addPhotos, createHouse, featuredHouses, getHouse, listHouses, servePhoto } from './routes/houses';
@@ -108,6 +108,7 @@ const routes: Route[] = [
     admin: true,
   },
   { method: 'GET', pattern: /^\/api\/admin\/stats$/, handler: (_req, env) => adminStats(env), admin: true },
+  { method: 'GET', pattern: /^\/api\/admin\/contest-preview$/, handler: (_req, env) => contestPreview(env), admin: true },
   { method: 'GET', pattern: /^\/api\/admin\/houses$/, handler: (req, env) => adminHouses(req, env), admin: true },
   {
     method: 'POST',

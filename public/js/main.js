@@ -1,4 +1,4 @@
-import { api } from './api.js';
+import { api, setContestPreview } from './api.js';
 import { initMap, invalidateSize, locate } from './map.js';
 import { applySeason, pageTitle, season } from './season.js';
 import { preloadTurnstile, setSiteKey } from './turnstile.js';
@@ -182,12 +182,74 @@ async function awaitWinner() {
   }
 }
 
+const PREVIEW_PARAM = 'simular';
+const PREVIEW_VALUE = 'fim-do-concurso';
+const PREVIEW_KEY = 'contestPreview';
+
+/**
+ * The admin's preview of the closed contest, opened from the admin board with ?simular=fim-do-concurso.
+ * It stays on in this tab (reloads included) until "Sair".
+ */
+async function startPreview() {
+  const params = new URLSearchParams(location.search);
+  const asked = params.get(PREVIEW_PARAM) === PREVIEW_VALUE;
+  let on = false;
+  try {
+    on = sessionStorage.getItem(PREVIEW_KEY) === '1';
+  } catch {
+    // No session storage: the preview lasts until the page reloads.
+  }
+  if (asked) {
+    params.delete(PREVIEW_PARAM);
+    const query = params.toString();
+    history.replaceState(history.state, '', `${location.pathname}${query ? `?${query}` : ''}`);
+  }
+  if (!asked && !on) return;
+  try {
+    setContestPreview(await api.contestPreview());
+  } catch {
+    try {
+      sessionStorage.removeItem(PREVIEW_KEY);
+    } catch {
+      // Nothing to clear.
+    }
+    toast('Só a administração pode simular o fim do concurso. Abre-o a partir do painel de administração.', 'error');
+    return;
+  }
+  try {
+    sessionStorage.setItem(PREVIEW_KEY, '1');
+  } catch {
+    // Lasts until the page reloads.
+  }
+  const bar = h(
+    'div',
+    { class: 'preview-bar', role: 'status' },
+    h('span', { text: 'Simulação do fim do concurso' }),
+    h('button', {
+      type: 'button',
+      class: 'button secondary',
+      text: 'Sair',
+      onclick: () => {
+        try {
+          sessionStorage.removeItem(PREVIEW_KEY);
+        } catch {
+          // Nothing to clear.
+        }
+        location.reload();
+      },
+    }),
+  );
+  document.body.append(bar);
+  document.body.classList.add('previewing');
+}
+
 async function start() {
   applySeason(season());
   if (!window.L) {
     toast('Não foi possível carregar o mapa. Recarrega a página.', 'error');
     return;
   }
+  await startPreview();
   initMap((id) => {
     history.pushState({ fromApp: true }, '', `/casa/${id}`);
     route();

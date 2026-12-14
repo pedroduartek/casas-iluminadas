@@ -100,6 +100,9 @@ export async function assertRatingsOpen(env: Env, now = nowSeconds()): Promise<v
   }
 }
 
+/** The contest order: the same Bayesian score as the ranking, then more ratings, then the earlier house. */
+const RANK_ORDER = `(rating_sum + ?3) / (rating_count + ?4) DESC, rating_count DESC, created_at ASC, id ASC`;
+
 const rankedKey = (season: Season, year: number) => `contest_ranked_${season}_${year}`;
 
 /** Freezes the ranking the first time it is asked for after the close. Safe to call any number of times. */
@@ -112,7 +115,7 @@ async function freezeRanking(env: Env, season: Season, year: number): Promise<vo
     env.DB.prepare(
       `INSERT OR IGNORE INTO contest_results (season, year, rank, house_id, rating_sum, rating_count)
        SELECT ?1, ?2,
-              ROW_NUMBER() OVER (ORDER BY (rating_sum + ?3) / (rating_count + ?4) DESC, rating_count DESC, created_at ASC, id ASC),
+              ROW_NUMBER() OVER (ORDER BY ${RANK_ORDER}),
               id, rating_sum, rating_count
          FROM houses
         WHERE status = 'visible' AND season = ?1 AND season_year = ?2 AND rating_count > 0
@@ -196,6 +199,33 @@ export async function rankingResponse(env: Env): Promise<Response> {
   const houses = contest.closed ? await contestRanking(env, contest.season, contest.year) : [];
   const { winner: _winner, ...summary } = contest;
   return json({ contest: summary, houses }, 200, { 'Cache-Control': 'public, max-age=60' });
+}
+
+/**
+ * GET /api/admin/contest-preview: the contest as it would close right now, for the admin to see the
+ * closed site before the day. Worked out from the current ratings; nothing is stored.
+ */
+export async function contestPreview(env: Env): Promise<Response> {
+  const { season, year } = await currentEdition(env);
+  const { results } = await env.DB.prepare(
+    `SELECT ROW_NUMBER() OVER (ORDER BY ${RANK_ORDER}) AS place, id, title, address, cover_photo_id, rating_sum, rating_count
+       FROM houses
+      WHERE status = 'visible' AND season = ?1 AND season_year = ?2 AND rating_count > 0
+      ORDER BY place`,
+  )
+    .bind(season, year, PRIOR_RATING * PRIOR_WEIGHT, PRIOR_WEIGHT)
+    .all<RankedRow>();
+  const houses: RankedHouse[] = results.map((r) => ({
+    place: r.place,
+    id: r.id,
+    title: r.title,
+    address: r.address,
+    cover: r.cover_photo_id,
+    rating: Math.round((r.rating_sum / r.rating_count) * 10) / 10,
+    ratingCount: r.rating_count,
+  }));
+  const winner = houses[0] ? (({ place: _place, ...w }) => w)(houses[0]) : null;
+  return json({ contest: { season, year, closesAt: closingTime(season, year), closed: true, winner }, houses });
 }
 
 /** For the daily cron: freezes the ranking even if nobody visits right after the close. */

@@ -1519,6 +1519,28 @@ describe('contest', () => {
     expect((await getHouse(ids[2]!)).result).toMatchObject({ year: 2026, place: 2, total: 2 });
   });
 
+  it('lets the admin preview the closed contest without storing or closing anything', async () => {
+    setClock(Date.UTC(2026, 11, 20, 18));
+    await testEnv.DB.prepare(`UPDATE houses SET season_year = 2025`).run();
+    const best = await createHouse({ title: 'A melhor' });
+    const second = await createHouse({ title: 'A segunda' });
+    for (let i = 0; i < 4; i++) await rate(best, 5, `device-prevA-${String(i).padStart(10, '0')}`);
+    await rate(second, 3, 'device-prevB-0000000000');
+
+    expect((await call('/api/admin/contest-preview')).status).toBe(403);
+    const jwt = await signAccess();
+    const res = await call('/api/admin/contest-preview', { headers: { 'Cf-Access-Jwt-Assertion': jwt } });
+    expect(res.status).toBe(200);
+    const preview = (await res.json()) as any;
+    expect(preview.contest).toMatchObject({ season: 'christmas', year: 2026, closed: true, closesAt: closingTime('christmas', 2026), winner: { id: best } });
+    expect(preview.houses.map((h: any) => [h.place, h.id])).toEqual([[1, best], [2, second]]);
+
+    // Nothing frozen, and the real site still counts down and takes ratings.
+    expect(await testEnv.DB.prepare(`SELECT COUNT(*) AS n FROM contest_results`).first('n')).toBe(0);
+    expect(await config()).toMatchObject({ closed: false });
+    expect((await rate(second, 4, 'device-prevB-0000000001')).status).toBe(200);
+  });
+
   it('announces the Halloween winner on the 31st of October', async () => {
     setClock(Date.UTC(2026, 9, 25));
     await testEnv.DB.prepare(`UPDATE settings SET value = 'halloween' WHERE key = 'season'`).run();

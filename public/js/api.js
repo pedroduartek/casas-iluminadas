@@ -36,12 +36,43 @@ function postJson(path, data) {
   });
 }
 
+// The admin's "Simular Fim do Concurso": this tab shows the contest as if it had closed now.
+// Only reads change; nothing is stored and other visitors see the real site.
+let preview = null;
+
+export function setContestPreview(data) {
+  preview = data;
+}
+
+export function contestPreviewOn() {
+  return preview !== null;
+}
+
+function previewHouse(data) {
+  if (!preview || !data.house.inSeason) return data;
+  const { contest, houses } = preview;
+  const ranked = houses.find((h) => h.id === data.house.id);
+  return {
+    ...data,
+    contest: { year: contest.year, closesAt: contest.closesAt, closed: true, winner: contest.winner?.id === data.house.id },
+    result: ranked ? { season: contest.season, year: contest.year, place: ranked.place, total: houses.length } : null,
+  };
+}
+
 export const api = {
-  config: () => request('/api/config'),
+  config: async () => {
+    const config = await request('/api/config');
+    return preview ? { ...config, contest: preview.contest } : config;
+  },
   featured: () => request('/api/featured'),
-  ranking: () => request('/api/ranking'),
+  ranking: () => {
+    if (!preview) return request('/api/ranking');
+    const { winner: _winner, ...contest } = preview.contest;
+    return Promise.resolve({ contest, houses: preview.houses });
+  },
+  contestPreview: () => request('/api/admin/contest-preview'),
   houses: (bbox, signal) => request(`/api/houses?bbox=${bbox.map((n) => n.toFixed(5)).join(',')}`, { signal }),
-  house: (id) => request(`/api/houses/${encodeURIComponent(id)}`),
+  house: async (id) => previewHouse(await request(`/api/houses/${encodeURIComponent(id)}`)),
   createHouse: (form) => request('/api/houses', { method: 'POST', body: form }),
   addPhotos: (id, form) => request(`/api/houses/${encodeURIComponent(id)}/photos`, { method: 'POST', body: form }),
   comment: (id, data) => postJson(`/api/houses/${encodeURIComponent(id)}/comments`, data),
