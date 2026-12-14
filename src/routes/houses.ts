@@ -1,11 +1,11 @@
 import type { Env } from '../env';
-import { currentContest, PRIOR_RATING, PRIOR_WEIGHT } from '../contest';
+import { currentContest, currentEdition, PRIOR_RATING, PRIOR_WEIGHT, seasonYear } from '../contest';
 import { logActivity } from '../activity';
 import { addPhotoBytes, assertPhotoBudget } from '../budget';
 import { HttpError, json, readMultipart } from '../http';
 import { sanitizeJpeg, type CleanJpeg } from '../images';
 import { LIMITS, rateLimit } from '../ratelimit';
-import { assertNotBlocked, getSettings, type Season } from '../settings';
+import { assertNotBlocked, type Season } from '../settings';
 import { photoKey, refreshHouseStats } from '../stats';
 import { mustHoldNewContent, needsReview } from '../abuse';
 import { verifyTurnstile } from '../turnstile';
@@ -30,21 +30,23 @@ export const MAX_THUMB_SIDE = 800;
 const MAX_LIST = 2000;
 const DUPLICATE_RADIUS_M = 30;
 
-/** A visible house of the same season within a few meters, other than `excludeId`. */
+/** A visible house of the same season and year within a few meters, other than `excludeId`. */
 export async function findNearbyHouse(
   env: Env,
   lat: number,
   lng: number,
   season: Season,
+  year: number,
   excludeId = '',
 ): Promise<{ id: string; title: string } | null> {
   const dLat = DUPLICATE_RADIUS_M / 111_320;
   const dLng = DUPLICATE_RADIUS_M / (111_320 * Math.max(Math.cos((lat * Math.PI) / 180), 0.01));
   return env.DB.prepare(
     `SELECT id, title FROM houses
-      WHERE status = 'visible' AND season = ?5 AND id != ?6 AND lat BETWEEN ?1 AND ?2 AND lng BETWEEN ?3 AND ?4 LIMIT 1`,
+      WHERE status = 'visible' AND season = ?5 AND season_year = ?7 AND id != ?6
+        AND lat BETWEEN ?1 AND ?2 AND lng BETWEEN ?3 AND ?4 LIMIT 1`,
   )
-    .bind(lat - dLat, lat + dLat, lng - dLng, lng + dLng, season, excludeId)
+    .bind(lat - dLat, lat + dLat, lng - dLng, lng + dLng, season, excludeId, year)
     .first<{ id: string; title: string }>();
 }
 
@@ -62,6 +64,7 @@ interface HouseRow {
   cover_photo_id: string | null;
   created_at: number;
   season: Season;
+  season_year: number;
   lights_on: string | null;
   lights_off: string | null;
   view_count: number;
@@ -78,14 +81,16 @@ function averageRating(row: { rating_sum: number; rating_count: number }): numbe
   return row.rating_count > 0 ? Math.round((row.rating_sum / row.rating_count) * 10) / 10 : null;
 }
 
-/** A house that can take photos, comments and ratings: visible and in the active season. */
+/** A house that can take photos, comments and ratings: visible, in the active season and of this year. */
 export async function requireActiveHouse(env: Env, houseId: string): Promise<void> {
-  const [house, settings] = await Promise.all([
-    env.DB.prepare(`SELECT season FROM houses WHERE id = ?1 AND status = 'visible'`).bind(houseId).first<{ season: string }>(),
-    getSettings(env),
+  const [house, edition] = await Promise.all([
+    env.DB.prepare(`SELECT season, season_year FROM houses WHERE id = ?1 AND status = 'visible'`)
+      .bind(houseId)
+      .first<{ season: string; season_year: number }>(),
+    currentEdition(env),
   ]);
   if (!house) throw new HttpError(404, 'not_found', 'Esta casa não existe ou foi removida.');
-  if (house.season !== settings.season) {
+  if (house.season !== edition.season || house.season_year !== edition.year) {
     throw new HttpError(409, 'out_of_season', 'Esta casa não está no mapa neste momento e não aceita alterações.');
   }
 }
@@ -102,16 +107,16 @@ export async function listHouses(req: Request, env: Env): Promise<Response> {
     maxLat = parseCoordinate(parts[3], 'lat');
     if (minLng > maxLng || minLat > maxLat) throw invalid('bbox', 'Área inválida.');
   }
-  // Only the active season's houses are on the map; the others wait for their season.
-  const { season } = await getSettings(env);
+  // Only the active season's houses of this year are on the map; older ones stay in the database.
+  const { season, year } = await currentEdition(env);
   const { results } = await env.DB.prepare(
     `SELECT id, title, lat, lng, rating_sum, rating_count, comment_count, photo_count, cover_photo_id, view_count
        FROM houses
-      WHERE status = 'visible' AND season = ?6 AND lat BETWEEN ?1 AND ?2 AND lng BETWEEN ?3 AND ?4
+      WHERE status = 'visible' AND season = ?6 AND season_year = ?7 AND lat BETWEEN ?1 AND ?2 AND lng BETWEEN ?3 AND ?4
       ORDER BY rating_count DESC, created_at DESC
       LIMIT ?5`,
   )
-    .bind(minLat, maxLat, minLng, maxLng, MAX_LIST + 1, season)
+    .bind(minLat, maxLat, minLng, maxLng, MAX_LIST + 1, season, year)
     .all<HouseRow>();
   const truncated = results.length > MAX_LIST;
   return json(
@@ -140,18 +145,19 @@ const FEATURED = 8;
 
 /** The home page: the best rated houses of the season, or the newest while nobody has rated yet. */
 export async function featuredHouses(env: Env): Promise<Response> {
-  const { season } = await getSettings(env);
+  const { season, year } = await currentEdition(env);
   const card = `id, title, address, rating_sum, rating_count, photo_count, cover_photo_id`;
   const [total, rated, recent] = await env.DB.batch([
-    env.DB.prepare(`SELECT COUNT(*) AS n FROM houses WHERE status = 'visible' AND season = ?1`).bind(season),
+    env.DB.prepare(`SELECT COUNT(*) AS n FROM houses WHERE status = 'visible' AND season = ?1 AND season_year = ?2`).bind(season, year),
     // Same Bayesian score as the list: a single 5-star vote does not beat a well-loved house.
     env.DB.prepare(
-      `SELECT ${card} FROM houses WHERE status = 'visible' AND season = ?1 AND rating_count > 0
+      `SELECT ${card} FROM houses WHERE status = 'visible' AND season = ?1 AND season_year = ?5 AND rating_count > 0
         ORDER BY (rating_sum + ?2) / (rating_count + ?3) DESC, rating_count DESC LIMIT ?4`,
-    ).bind(season, PRIOR_RATING * PRIOR_WEIGHT, PRIOR_WEIGHT, FEATURED),
+    ).bind(season, PRIOR_RATING * PRIOR_WEIGHT, PRIOR_WEIGHT, FEATURED, year),
     env.DB.prepare(
-      `SELECT ${card} FROM houses WHERE status = 'visible' AND season = ?1 ORDER BY created_at DESC, rowid DESC LIMIT ?2`,
-    ).bind(season, FEATURED),
+      `SELECT ${card} FROM houses WHERE status = 'visible' AND season = ?1 AND season_year = ?3
+        ORDER BY created_at DESC, rowid DESC LIMIT ?2`,
+    ).bind(season, FEATURED, year),
   ]);
   const toCard = (r: HouseRow & { address: string }) => ({
     id: r.id,
@@ -177,13 +183,14 @@ export async function getHouse(env: Env, rawId: string): Promise<Response> {
   const id = parseId(rawId);
   const house = await env.DB.prepare(
     `SELECT id, title, description, address, lat, lng, rating_sum, rating_count, comment_count, photo_count,
-            cover_photo_id, created_at, season, lights_on, lights_off, view_count
+            cover_photo_id, created_at, season, season_year, lights_on, lights_off, view_count
        FROM houses WHERE id = ?1 AND status = 'visible'`,
   )
     .bind(id)
     .first<HouseRow>();
   if (!house) throw new HttpError(404, 'not_found', 'Esta casa não existe ou foi removida.');
-  const { season } = await getSettings(env);
+  const { season, year } = await currentEdition(env);
+  const current = house.season === season && house.season_year === year;
 
   const [photos, comments] = await env.DB.batch([
     env.DB.prepare(
@@ -210,13 +217,14 @@ export async function getHouse(env: Env, rawId: string): Promise<Response> {
       photoCount: house.photo_count,
       createdAt: house.created_at,
       season: house.season,
+      seasonYear: house.season_year,
       lightsOn: house.lights_on,
       lightsOff: house.lights_off,
       views: house.view_count,
-      // Out-of-season houses can still be opened from an old link, but not changed.
-      inSeason: house.season === season,
+      // Houses of another season or an earlier year can still be opened from an old link, but not changed.
+      inSeason: current,
     },
-    contest: house.season === season ? contestForHouse(await currentContest(env, season), house.id) : null,
+    contest: current ? contestForHouse(await currentContest(env, season), house.id) : null,
     photos: (photos?.results ?? []) as { id: string; width: number; height: number; kind: string; mime: string }[],
     comments: (
       (comments?.results ?? []) as { id: string; author: string; body: string; created_at: number; avatar: number; admin: number }[]
@@ -390,11 +398,11 @@ export async function createHouse(req: Request, env: Env): Promise<Response> {
   const lightsOff = parseLightsOff(form.get('lightsOff'));
   assertConsent(form);
   const photos = uniquePhotos(await readPhotos(form));
-  // The season always comes from the site's active mode, never from the client.
-  const { season } = await getSettings(env);
+  // The season and year always come from the site's active mode and the clock, never from the client.
+  const { season, year } = await currentEdition(env);
 
   if (form.get('confirmNotDuplicate') !== 'yes') {
-    const nearby = await findNearbyHouse(env, lat, lng, season);
+    const nearby = await findNearbyHouse(env, lat, lng, season, year);
     if (nearby) {
       throw new HttpError(409, 'duplicate', 'Já existe uma casa registada neste local.', { existing: nearby });
     }
@@ -419,9 +427,9 @@ export async function createHouse(req: Request, env: Env): Promise<Response> {
     [
       env.DB.prepare(
         `INSERT INTO houses (id, title, description, address, lat, lng, season, creator_hash, created_at, updated_at, status, pending,
-                             lights_on, lights_off)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9, ?10, ?11, ?12, ?13)`,
-      ).bind(id, title, description, place, lat, lng, season, ipHash, now, hold ? 'hidden' : 'visible', hold ? 1 : 0, lightsOn, lightsOff),
+                             lights_on, lights_off, season_year)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9, ?10, ?11, ?12, ?13, ?14)`,
+      ).bind(id, title, description, place, lat, lng, season, ipHash, now, hold ? 'hidden' : 'visible', hold ? 1 : 0, lightsOn, lightsOff, year),
       ...statements,
       refreshHouseStats(env, id),
       logActivity(env, { action: 'house_new', houseId: id, targetId: id, detail: mediaCount(photos), network: ipHash, pending: hold }),

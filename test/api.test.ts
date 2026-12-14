@@ -1491,3 +1491,45 @@ describe('contest', () => {
     expect(page).toContain('A casa mais assustadora de 2026: A casa das abóboras');
   });
 });
+
+describe('one map per year', () => {
+  const near = (h: any) => `/api/houses?bbox=${h.lng - 0.001},${h.lat - 0.001},${h.lng + 0.001},${h.lat + 0.001}`;
+
+  it("keeps last year's houses in the database but off the map, the list, the front page and the contest", async () => {
+    setClock(Date.UTC(2026, 11, 10));
+    const at = { lat: '40.1234', lng: '-8.1234' };
+    const old = await createHouse({ ...at, title: 'A casa de 2026' });
+    const before = (await getHouse(old)).house;
+    expect(before).toMatchObject({ seasonYear: 2026, inSeason: true });
+
+    // Early January still belongs to the Christmas just gone.
+    setClock(Date.UTC(2027, 0, 5));
+    expect((await getHouse(old)).house.inSeason).toBe(true);
+
+    setClock(Date.UTC(2027, 10, 20));
+    expect(((await (await call(near(before))).json()) as any).houses).toEqual([]);
+    const featured = (await (await call('/api/featured')).json()) as any;
+    expect([...featured.topRated, ...featured.recent].map((h: any) => h.id)).not.toContain(old);
+    // Still there by link, read only, and the same spot can be registered again this year.
+    expect((await getHouse(old)).house).toMatchObject({ inSeason: false, seasonYear: 2026 });
+    const late = await call(`/api/houses/${old}/rating`, { json: { stars: 5, deviceId: 'device-yearly-0000001', turnstileToken: 't' } });
+    expect(((await late.json()) as any).error.code).toBe('out_of_season');
+    const again = await createHouse({ ...at, title: 'A casa de 2027' });
+    expect((await getHouse(again)).house).toMatchObject({ seasonYear: 2027, inSeason: true });
+    expect(((await (await call(near(before))).json()) as any).houses.map((h: any) => h.id)).toEqual([again]);
+    expect(await testEnv.DB.prepare(`SELECT status FROM houses WHERE id = ?1`).bind(old).first('status')).toBe('visible');
+  });
+
+  it('gives a house moved to the other season by the admin that season\'s year', async () => {
+    setClock(Date.UTC(2026, 11, 10));
+    const id = await createHouse();
+    const jwt = await signAccess();
+    const house = (await getHouse(id)).house;
+    const res = await call(`/api/admin/houses/${id}`, {
+      headers: { 'Cf-Access-Jwt-Assertion': jwt },
+      json: { title: house.title, description: '', address: house.address, lat: house.lat, lng: house.lng, season: 'halloween', confirmNotDuplicate: true },
+    });
+    expect(res.status).toBe(200);
+    expect(await testEnv.DB.prepare(`SELECT season_year FROM houses WHERE id = ?1`).bind(id).first('season_year')).toBe(2026);
+  });
+});

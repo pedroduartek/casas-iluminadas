@@ -7,6 +7,7 @@ import { lightsText } from '../hours.js';
 import { getTurnstileToken } from '../turnstile.js';
 import { confirmDialog, fill, formatDate, h, icon, starsRow, storageGet, storageSet, toast } from '../ui.js';
 import { closingText, everySecond, prizeTitle, sharePrize, timeLeft } from '../contest.js';
+import { season } from '../season.js';
 
 function deviceId() {
   let id = storageGet('deviceId', null);
@@ -102,7 +103,7 @@ export async function renderHouse(panel, id, { close, reload, keepView = false, 
     ),
     house.description ? h('p', { class: 'description', text: house.description }) : null,
     !house.inSeason
-      ? h('p', { class: 'notice', text: 'Esta casa não está no mapa neste momento, por isso não recebe fotos, avaliações nem comentários.' })
+      ? h('p', { class: 'notice', text: offSiteText(house) })
       : contest?.closed
         ? h('p', { class: 'notice', text: `As avaliações fecharam a ${closingText(contest.closesAt)}. Obrigado a todos os que votaram!` })
         : ratingBlock(house, reload, contest, isCurrent),
@@ -116,6 +117,15 @@ export async function renderHouse(panel, id, { close, reload, keepView = false, 
   );
   if (keepView) panel.scrollTop = scroll;
   else focusHouse(house, panel);
+}
+
+/** Why a house opened from an old link is not on the map, and what to do about it. */
+function offSiteText(house) {
+  // Same season as the site but not on the map: it is from an earlier year.
+  if (house.season === season() && house.seasonYear) {
+    return `Esta casa foi registada em ${house.seasonYear} e já não está no mapa. Se voltou a ser decorada este ano, regista-a outra vez.`;
+  }
+  return 'Esta casa não está no mapa neste momento, por isso não recebe fotos, avaliações nem comentários.';
 }
 
 /** Leaves the house for the whole map, centred on it; tapping its pin opens it again. */

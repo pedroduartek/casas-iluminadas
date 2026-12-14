@@ -137,7 +137,7 @@ function meta(item) {
   const parts = [
     item.owner_request ? 'PEDIDO DO DONO / OUTRO' : null,
     item.pending ? 'à espera de aprovação' : STATUS_LABELS[item.status] ?? item.status,
-    item.season ? SEASON_LABELS[item.season] : null,
+    item.season ? `${SEASON_LABELS[item.season]}${item.season_year ? ` ${item.season_year}` : ''}` : null,
     formatDate(item.created_at),
     plural(item.report_count, 'denúncia', 'denúncias') + (item.reasons ? ` (${reasons(item)})` : ''),
     item.network ? `rede ${item.network}${item.blocked ? ' (bloqueada)' : ''}` : null,
@@ -557,7 +557,7 @@ async function renderOverview(isCurrent) {
 async function switchSeason(season) {
   const ok = await confirmDialog({
     title: `Mudar para ${SEASON_LABELS[season]}?`,
-    message: `O site passa a mostrar só as casas de ${SEASON_LABELS[season]} e as casas novas ficam registadas como ${SEASON_LABELS[season]}. As casas da outra época ficam guardadas e voltam quando mudares outra vez. Os visitantes veem a mudança em menos de um minuto.`,
+    message: `O site passa a mostrar só as casas de ${SEASON_LABELS[season]} e as casas novas ficam registadas como ${SEASON_LABELS[season]}. As casas da outra época ficam guardadas e as deste ano voltam quando mudares outra vez. Casas de anos anteriores nunca voltam ao mapa. Os visitantes veem a mudança em menos de um minuto.`,
     confirmLabel: 'Mudar',
   });
   if (!ok) return;

@@ -70,6 +70,17 @@ function nearestClose(season: Season, now: number): { year: number; closesAt: nu
   return options.reduce((best, o) => (Math.abs(o.closesAt - now) < Math.abs(best.closesAt - now) ? o : best));
 }
 
+/** The year of the season that a moment belongs to: the year of its nearest closing day. */
+export function seasonYear(season: Season, now = nowSeconds()): number {
+  return nearestClose(season, now).year;
+}
+
+/** The houses on the site: the active season of the current year. */
+export async function currentEdition(env: Env, now = nowSeconds()): Promise<{ season: Season; year: number }> {
+  const { season } = await getSettings(env);
+  return { season, year: seasonYear(season, now) };
+}
+
 /** The contest to show now for the active season, or null outside the countdown and winner windows. */
 export async function currentContest(env: Env, season?: Season, now = nowSeconds()): Promise<Contest | null> {
   const active = season ?? (await getSettings(env)).season;
@@ -77,7 +88,7 @@ export async function currentContest(env: Env, season?: Season, now = nowSeconds
   const closed = now >= closesAt;
   if (!closed && closesAt - now > COUNTDOWN_DAYS * 86400) return null;
   if (closed && now - closesAt > WINNER_DAYS * 86400) return null;
-  return { season: active, year, closesAt, closed, winner: closed ? await decideWinner(env, active, year, closesAt) : null };
+  return { season: active, year, closesAt, closed, winner: closed ? await decideWinner(env, active, year) : null };
 }
 
 /** Ratings and their removal are frozen from the close until the winner window ends. */
@@ -101,7 +112,7 @@ interface WinnerRow {
 }
 
 /** Reads the stored winner, or works it out and stores it the first time. */
-async function decideWinner(env: Env, season: Season, year: number, closesAt: number): Promise<ContestWinner | null> {
+async function decideWinner(env: Env, season: Season, year: number): Promise<ContestWinner | null> {
   const key = winnerKey(season, year);
   const stored = await env.DB.prepare(`SELECT value FROM settings WHERE key = ?1`).bind(key).first<{ value: string }>();
   if (stored) return parseWinner(stored.value);
@@ -109,11 +120,11 @@ async function decideWinner(env: Env, season: Season, year: number, closesAt: nu
   // Ratings waiting for review do not count: they are already left out of rating_sum and rating_count.
   const row = await env.DB.prepare(
     `SELECT id, title, address, cover_photo_id, rating_sum, rating_count FROM houses
-      WHERE status = 'visible' AND season = ?1 AND rating_count > 0 AND created_at <= ?2
+      WHERE status = 'visible' AND season = ?1 AND season_year = ?2 AND rating_count > 0
       ORDER BY (rating_sum + ?3) / (rating_count + ?4) DESC, rating_count DESC, created_at ASC, id ASC
       LIMIT 1`,
   )
-    .bind(season, closesAt, PRIOR_RATING * PRIOR_WEIGHT, PRIOR_WEIGHT)
+    .bind(season, year, PRIOR_RATING * PRIOR_WEIGHT, PRIOR_WEIGHT)
     .first<WinnerRow>();
   const winner: ContestWinner | null = row
     ? {

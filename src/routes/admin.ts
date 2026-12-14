@@ -10,6 +10,7 @@ import { clientNetwork, ID_PATTERN, newId, nowSeconds, privateHash } from '../ut
 import { cleanText, invalid, parseCoordinate, parseId } from '../validation';
 import { contentHash, findNearbyHouse, MAX_PHOTO_BYTES, MAX_PHOTO_SIDE, MAX_THUMB_BYTES, MAX_THUMB_SIDE } from './houses';
 import { placeName } from '../geocode';
+import { seasonYear } from '../contest';
 import { parseLightsOff, parseLightsOn } from '../hours';
 import { ADMIN_CREATOR, parseTargetType, TARGET_TABLE } from './interactions';
 
@@ -370,7 +371,7 @@ export async function adminHouses(req: Request, env: Env): Promise<Response> {
   binds.push(PAGE_SIZE + 1, offset);
   const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
   const { results } = await env.DB.prepare(
-    `SELECT id, title, description, address, lat, lng, season, status, approved, report_count, rating_sum, rating_count,
+    `SELECT id, title, description, address, lat, lng, season, season_year, status, approved, report_count, rating_sum, rating_count,
             lights_on, lights_off, view_count, comment_count, photo_count, cover_photo_id, created_at, substr(creator_hash, 1, 8) AS network,
             EXISTS (SELECT 1 FROM blocked_networks b WHERE b.network_hash = houses.creator_hash) AS blocked
        FROM houses ${where}
@@ -394,18 +395,22 @@ export async function adminUpdateHouse(req: Request, env: Env, rawId: string): P
   const lightsOff = parseLightsOff(body.lightsOff);
   if (!isSeason(body.season)) throw invalid('season', 'Época inválida.');
   const season = body.season;
+  // A house keeps the year it was registered in; moving it to the other season puts it in that season's year.
+  const created = await env.DB.prepare(`SELECT created_at FROM houses WHERE id = ?1`).bind(id).first<{ created_at: number }>();
+  if (!created) throw new HttpError(404, 'not_found', 'Não encontrado.');
+  const year = seasonYear(season, created.created_at);
   if (body.confirmNotDuplicate !== true) {
-    const nearby = await findNearbyHouse(env, lat, lng, season, id);
+    const nearby = await findNearbyHouse(env, lat, lng, season, year, id);
     if (nearby) throw new HttpError(409, 'duplicate', `Já existe outra casa neste local: ${nearby.title}.`, { existing: nearby });
   }
 
   const result = await env.DB.prepare(
     `UPDATE houses SET title = ?2, description = ?3, address = ?4, lat = ?5, lng = ?6, season = ?7, updated_at = ?8,
-                       lights_on = ?9, lights_off = ?10
+                       lights_on = ?9, lights_off = ?10, season_year = ?11
       WHERE id = ?1 AND status != 'deleted'`,
   )
     // An emptied address is filled again from the point on the map.
-    .bind(id, title, description, address || (await placeName(env, lat, lng)), lat, lng, season, nowSeconds(), lightsOn, lightsOff)
+    .bind(id, title, description, address || (await placeName(env, lat, lng)), lat, lng, season, nowSeconds(), lightsOn, lightsOff, year)
     .run();
   if ((result.meta.changes ?? 0) === 0) throw new HttpError(404, 'not_found', 'Não encontrado.');
   // An edit (for example fixing the location) settles the reports on the house.
