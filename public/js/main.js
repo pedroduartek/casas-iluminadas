@@ -2,7 +2,8 @@ import { api } from './api.js';
 import { initMap, invalidateSize, locate } from './map.js';
 import { applySeason, pageTitle, season } from './season.js';
 import { preloadTurnstile, setSiteKey } from './turnstile.js';
-import { toast } from './ui.js';
+import { fill, h, icon, toast } from './ui.js';
+import { everySecond, shortTimeLeft } from './contest.js';
 import { renderAdd } from './views/add.js';
 import { renderHome } from './views/home.js';
 import { closeViewer, renderHouse } from './views/house.js';
@@ -127,6 +128,53 @@ document.body.addEventListener('transitionend', (event) => {
   if (event.target === document.body && event.propertyName === '--topbar') invalidateSize();
 });
 
+// The contest on the map: time left until ratings close, then a link to the winner.
+const pill = document.getElementById('contest-pill');
+let pillRun = 0;
+
+function showContest(contest) {
+  const run = ++pillRun;
+  if (!contest || (contest.closed && !contest.winner)) {
+    pill.hidden = true;
+    return;
+  }
+  pill.hidden = false;
+  if (contest.closed) {
+    pill.href = `/casa/${contest.winner.id}`;
+    fill(pill, icon('star'), h('span', { text: `Vencedora ${contest.year}:` }), h('strong', { text: contest.winner.title }));
+    return;
+  }
+  pill.href = '/';
+  const left = h('strong');
+  fill(pill, icon('clock'), h('span', { text: 'Avaliações fecham em' }), left);
+  everySecond(
+    contest.closesAt,
+    (done) => {
+      left.textContent = shortTimeLeft(contest.closesAt);
+      if (done) awaitWinner();
+    },
+    () => run === pillRun,
+  );
+}
+
+/** At the close, asks for the winner until the server has it (the config is cached for half a minute). */
+async function awaitWinner() {
+  for (let i = 0; i < 15; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 5000));
+    try {
+      const next = await api.config();
+      if (!next.contest?.closed) continue;
+      config = next;
+      showContest(next.contest);
+      // The front page and house pages show the result; the map and forms are left alone.
+      if (location.pathname === '/' || location.pathname.startsWith('/casa/')) route();
+      return;
+    } catch {
+      // Try again on the next round.
+    }
+  }
+}
+
 async function start() {
   applySeason(season());
   if (!window.L) {
@@ -145,6 +193,7 @@ async function start() {
     setSiteKey(config.turnstileSiteKey);
     // Texts and the house form follow the season, so redraw if it differs from the remembered one.
     const changed = applySeason(config.season);
+    showContest(config.contest);
     // The front page shows the contact email from the config.
     if (changed || location.pathname === '/') route();
     if ('requestIdleCallback' in window) requestIdleCallback(preloadTurnstile);

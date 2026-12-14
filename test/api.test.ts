@@ -5,6 +5,7 @@ import { sanitizeJpeg } from '../src/images';
 import { formatPlace } from '../src/geocode';
 import { lightsText } from '../src/hours';
 import { networkOf } from '../src/util';
+import { closingTime } from '../src/contest';
 import worker from '../src/index';
 import { HUGE_SIDE, PHOTO_WITH_EXIF, PNG, PROGRESSIVE_WITH_COMMENT, THUMB } from './fixtures';
 
@@ -44,6 +45,15 @@ function bytes(b64: string): Uint8Array {
   return Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
 }
 
+// The contest freezes ratings after Christmas Eve, so the suite runs on a clock that starts a few weeks
+// before it (and keeps ticking), whatever the real date. Contest tests move it where they need it.
+const realNow = Date.now.bind(Date);
+const TEST_CLOCK_START = Date.UTC(2026, 10, 20, 12);
+const clockOffset = TEST_CLOCK_START - realNow();
+function setClock(ms: number): void {
+  vi.spyOn(Date, 'now').mockImplementation(() => ms);
+}
+
 let turnstileOk = true;
 let turnstileCalls = 0;
 let turnstileHost = '';
@@ -51,6 +61,7 @@ let geocoderCalls = 0;
 let geocoderDown = false;
 
 beforeEach(() => {
+  vi.spyOn(Date, 'now').mockImplementation(() => realNow() + clockOffset);
   turnstileOk = true;
   turnstileCalls = 0;
   turnstileHost = '';
@@ -1046,8 +1057,8 @@ describe('free-tier budget', () => {
     await testEnv.DB.prepare(
       `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2000)
        INSERT INTO photos (id, house_id, width, height, bytes, thumb_bytes, creator_hash, created_at, status, pending)
-       SELECT printf('budget%06d', i), ?1, 1, 1, 0, 0, 'budget-filler', unixepoch(), 'deleted', 0 FROM n`,
-    ).bind(id).run();
+       SELECT printf('budget%06d', i), ?1, 1, 1, 0, 0, 'budget-filler', ?2, 'deleted', 0 FROM n`,
+    ).bind(id, Math.floor(Date.now() / 1000)).run();
     const form = new FormData();
     form.set('consent', 'yes');
     form.set('turnstileToken', 't');
@@ -1404,5 +1415,79 @@ describe('visitor activity log', () => {
     const { cleanActivity } = await import('../src/activity');
     await cleanActivity(testEnv).run();
     expect(await testEnv.DB.prepare(`SELECT COUNT(*) AS n FROM activity_log WHERE created_at = 1`).first('n')).toBe(0);
+  });
+});
+
+describe('contest', () => {
+  afterEach(async () => {
+    await testEnv.DB.prepare(`DELETE FROM settings WHERE key LIKE 'contest_winner_%'`).run();
+    await testEnv.DB.prepare(`UPDATE settings SET value = 'christmas' WHERE key = 'season'`).run();
+  });
+
+  const config = async () => ((await (await call('/api/config')).json()) as any).contest;
+  const rate = (id: string, stars: number, deviceId: string) =>
+    call(`/api/houses/${id}/rating`, { json: { stars, deviceId, turnstileToken: 't' } });
+
+  it('closes at 23:59 Lisbon time on Christmas Eve and Halloween', () => {
+    expect(closingTime('christmas', 2026)).toBe(Date.UTC(2026, 11, 24, 23, 59) / 1000);
+    expect(closingTime('halloween', 2026)).toBe(Date.UTC(2026, 9, 31, 23, 59) / 1000);
+  });
+
+  it('shows nothing long before the close', async () => {
+    setClock(Date.UTC(2026, 8, 1));
+    expect(await config()).toBeNull();
+  });
+
+  it('counts down, freezes ratings at the close and keeps the winner it announced', async () => {
+    setClock(Date.UTC(2026, 11, 20, 18));
+    const open = await config();
+    expect(open).toMatchObject({ season: 'christmas', year: 2026, closed: false, winner: null, closesAt: closingTime('christmas', 2026) });
+
+    const winner = await createHouse({ title: 'A casa das renas' });
+    const other = await createHouse({ title: 'A casa do lado' });
+    // More ratings than any other house of the suite, spread over two hours so none is held as a burst.
+    for (let i = 0; i < 20; i++) {
+      if (i === 10) setClock(Date.UTC(2026, 11, 20, 20));
+      const res = await rate(winner, 5, `device-winner-${String(i).padStart(8, '0')}`);
+      expect(await res.json()).toMatchObject({ held: false });
+    }
+    expect((await rate(other, 5, 'device-other-000000001')).status).toBe(200);
+    expect((await getHouse(winner)).contest).toMatchObject({ closed: false, winner: false });
+
+    // One minute before the close a rating still counts; at 23:59 it no longer does.
+    setClock(closingTime('christmas', 2026) * 1000 - 60_000);
+    expect((await rate(other, 4, 'device-other-000000002')).status).toBe(200);
+    setClock(closingTime('christmas', 2026) * 1000);
+    const late = await rate(other, 5, 'device-other-000000003');
+    expect(late.status).toBe(409);
+    expect(((await late.json()) as any).error.code).toBe('contest_closed');
+    const remove = await call(`/api/houses/${other}/rating/remove`, { json: { deviceId: 'device-other-000000001' } });
+    expect(remove.status).toBe(409);
+
+    const closed = await config();
+    expect(closed).toMatchObject({ closed: true, year: 2026, winner: { id: winner, title: 'A casa das renas', rating: 5, ratingCount: 20 } });
+    expect((await getHouse(winner)).contest).toMatchObject({ closed: true, winner: true });
+    expect((await getHouse(other)).contest).toMatchObject({ closed: true, winner: false });
+
+    // Moderation after the close does not change the announced winner.
+    await testEnv.DB.prepare(`UPDATE houses SET rating_sum = 0, rating_count = 0 WHERE id = ?1`).bind(winner).run();
+    setClock(Date.UTC(2027, 0, 3));
+    expect((await config()).winner.id).toBe(winner);
+
+    const page = await (await call(`/casa/${winner}`, { origin: null })).text();
+    expect(page).toContain('A casa mais iluminada de 2026: A casa das renas');
+    const home = await (await call('/', { origin: null })).text();
+    expect(home).toContain('Já conhecemos a casa mais iluminada de 2026.');
+  });
+
+  it('announces the Halloween winner on the 31st of October', async () => {
+    setClock(Date.UTC(2026, 9, 25));
+    await testEnv.DB.prepare(`UPDATE settings SET value = 'halloween' WHERE key = 'season'`).run();
+    const id = await createHouse({ title: 'A casa das abóboras' });
+    for (let i = 0; i < 10; i++) await rate(id, 5, `device-pumpkin-${String(i).padStart(8, '0')}`);
+    setClock(Date.UTC(2026, 10, 1, 0, 30));
+    expect(await config()).toMatchObject({ season: 'halloween', closed: true, winner: { id } });
+    const page = await (await call(`/casa/${id}`, { origin: null })).text();
+    expect(page).toContain('A casa mais assustadora de 2026: A casa das abóboras');
   });
 });

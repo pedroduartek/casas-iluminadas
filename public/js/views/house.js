@@ -6,6 +6,7 @@ import { focusHouse, upsertHouse } from '../map.js';
 import { lightsText } from '../hours.js';
 import { getTurnstileToken } from '../turnstile.js';
 import { confirmDialog, fill, formatDate, h, icon, starsRow, storageGet, storageSet, toast } from '../ui.js';
+import { closingText, everySecond, prizeTitle, sharePrize, timeLeft } from '../contest.js';
 
 function deviceId() {
   let id = storageGet('deviceId', null);
@@ -48,7 +49,9 @@ export async function renderHouse(panel, id, { close, reload, keepView = false, 
     return;
   }
   if (!isCurrent()) return;
-  const { house, photos, comments } = data;
+  const { house, photos, comments, contest } = data;
+  const won = Boolean(contest?.closed && contest.winner);
+  const winnerHouse = { ...house, cover: photos[0]?.id ?? null };
   const viewsText = (n) => `${n} ${n === 1 ? 'visita' : 'visitas'}`;
   const viewsLabel = h('span', { text: viewsText(house.views) });
   const viewsBadge = h('span', { class: 'views' }, icon('eye'), viewsLabel);
@@ -63,6 +66,7 @@ export async function renderHouse(panel, id, { close, reload, keepView = false, 
 
   fill(panel,
     h('div', { class: 'sheet-head' }, h('h1', { text: house.title }), closeButton(close)),
+    won ? h('p', { class: 'prize-badge' }, icon('star'), h('span', { text: prizeTitle(house.season, contest.year) })) : null,
     house.address ? h('p', { class: 'address' }, icon('pin'), h('span', { text: house.address })) : null,
     lightsText(house.lightsOn, house.lightsOff) ? h('p', { class: 'address' }, icon('clock'), h('span', { text: lightsText(house.lightsOn, house.lightsOff) })) : null,
     h('div', { class: 'rating-line' }, starsRow(house.rating, house.ratingCount), viewsBadge),
@@ -81,6 +85,14 @@ export async function renderHouse(panel, id, { close, reload, keepView = false, 
         h('span', { text: 'Ir para lá' }),
       );
     })(),
+    won
+      ? h(
+          'button',
+          { type: 'button', class: 'button primary prize-share', onclick: () => sharePrize({ season: house.season, year: contest.year, house: winnerHouse }) },
+          icon('share'),
+          'Partilhar a vitória',
+        )
+      : null,
     h(
       'div',
       { class: 'button-row wrap' },
@@ -89,7 +101,11 @@ export async function renderHouse(panel, id, { close, reload, keepView = false, 
       house.inSeason ? h('button', { type: 'button', class: 'button secondary', onclick: () => addPhotosFlow(house, reload) }, icon('camera'), 'Adicionar fotos ou vídeos') : null,
     ),
     house.description ? h('p', { class: 'description', text: house.description }) : null,
-    house.inSeason ? ratingBlock(house, reload) : h('p', { class: 'notice', text: 'Esta casa não está no mapa neste momento, por isso não recebe fotos, avaliações nem comentários.' }),
+    !house.inSeason
+      ? h('p', { class: 'notice', text: 'Esta casa não está no mapa neste momento, por isso não recebe fotos, avaliações nem comentários.' })
+      : contest?.closed
+        ? h('p', { class: 'notice', text: `As avaliações fecharam a ${closingText(contest.closesAt)}. Obrigado a todos os que votaram!` })
+        : ratingBlock(house, reload, contest, isCurrent),
     commentsBlock(house, comments, reload),
     h(
       'p',
@@ -413,7 +429,14 @@ export function closeViewer() {
   return true;
 }
 
-function ratingBlock(house, reload) {
+/** Under the stars while the contest runs: when ratings close, and how long is left. */
+function contestNote(contest, isCurrent) {
+  const left = h('strong');
+  everySecond(contest.closesAt, () => (left.textContent = timeLeft(contest.closesAt)), () => isCurrent() && left.isConnected);
+  return h('p', { class: 'contest-note' }, `As avaliações fecham a ${closingText(contest.closesAt)}. Faltam `, left, '.');
+}
+
+function ratingBlock(house, reload, contest, isCurrent) {
   const mine = storageGet('myRatings', {})[house.id] ?? 0;
   const buttons = [];
   const setActive = (value) => buttons.forEach((b, i) => b.classList.toggle('on', i < value));
@@ -494,6 +517,7 @@ function ratingBlock(house, reload) {
       mine ? removeButton : null,
     ),
     saving,
+    contest ? contestNote(contest, isCurrent) : null,
   );
   setActive(mine);
   return block;

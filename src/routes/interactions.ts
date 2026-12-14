@@ -14,6 +14,7 @@ import { logAdmin } from '../settings';
 import { LIMITS, rateLimit } from '../ratelimit';
 import { assertNotBlocked, getSettings } from '../settings';
 import { refreshHouseStats } from '../stats';
+import { assertRatingsOpen } from '../contest';
 import { requireActiveHouse } from './houses';
 import { verifyTurnstile } from '../turnstile';
 import { clientIp, clientNetwork, ID_PATTERN, newId, nowSeconds, privateHash, sha256Hex, wideNetworkOf } from '../util';
@@ -134,6 +135,7 @@ export async function rateHouse(req: Request, env: Env, rawId: string): Promise<
     throw invalid('deviceId', 'Pedido inválido.');
   }
   await requireActiveHouse(env, houseId);
+  await assertRatingsOpen(env);
 
   await verifyTurnstile(env, body.turnstileToken, req, 'rate');
   const network = clientNetwork(req);
@@ -198,6 +200,7 @@ export async function removeRating(req: Request, env: Env, rawId: string): Promi
     throw invalid('deviceId', 'Pedido inválido.');
   }
   await requireActiveHouse(env, houseId);
+  await assertRatingsOpen(env);
   const ipHash = await privateHash(env, 'ip', clientNetwork(req));
   await rateLimit(env, 'rating', ipHash, LIMITS.rating);
 

@@ -21,6 +21,7 @@ import {
   adminUpdateSettings,
   requireAdmin,
 } from './routes/admin';
+import { currentContest, settleContest } from './contest';
 import { getSettings } from './settings';
 import { isSharePage, sharePage } from './share';
 import { addPhotos, createHouse, featuredHouses, getHouse, listHouses, servePhoto } from './routes/houses';
@@ -47,8 +48,9 @@ const routes: Route[] = [
     pattern: /^\/api\/config$/,
     handler: async (_req, env) => {
       const { season, contactEmail } = await getSettings(env);
+      const contest = await currentContest(env, season);
       // Short cache: a season switch reaches visitors within a minute.
-      return json({ turnstileSiteKey: env.TURNSTILE_SITE_KEY, contactEmail, season }, 200, {
+      return json({ turnstileSiteKey: env.TURNSTILE_SITE_KEY, contactEmail, season, contest }, 200, {
         'Cache-Control': 'public, max-age=30',
       });
     },
@@ -211,5 +213,6 @@ export default {
       ...cleanViews(env),
       cleanActivity(env),
     ]);
+    await settleContest(env);
   },
 } satisfies ExportedHandler<Env>;

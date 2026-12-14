@@ -3,6 +3,7 @@ import { api, photoUrl } from '../api.js';
 import { season, seasonText } from '../season.js';
 import { pumpkinSvg, treeSvg } from '../pins.js';
 import { fill, h, icon, starsRow } from '../ui.js';
+import { closingText, everySecond, prizeTitle, sharePrize, timeLeft } from '../contest.js';
 
 const external = (href, text) => h('a', { href, target: '_blank', rel: 'noopener noreferrer', text });
 
@@ -59,6 +60,52 @@ function featured(data) {
   return [h('h2', { text: title }), h('div', { class: 'feature-row' }, houses.map(houseCard))];
 }
 
+// Before the close: the countdown. After it: the winner, ready to share.
+function contestSection(contest, isCurrent) {
+  if (!contest) return null;
+  const t = seasonText();
+  if (!contest.closed) {
+    const clock = h('p', { class: 'contest-clock', role: 'timer' });
+    everySecond(contest.closesAt, () => (clock.textContent = timeLeft(contest.closesAt)), () => isCurrent() && clock.isConnected);
+    return h(
+      'section',
+      { class: 'home-section contest' },
+      h('p', { class: 'contest-kicker', text: `Concurso ${contest.year}` }),
+      h('h2', { text: `Quem será ${t.prize.charAt(0).toLowerCase()}${t.prize.slice(1)} de ${contest.year}?` }),
+      h('p', { class: 'contest-label', text: 'Faltam' }),
+      clock,
+      h('p', { class: 'contest-lead', text: t.contestLead }),
+      h('p', { class: 'muted contest-when', text: `As avaliações fecham a ${closingText(contest.closesAt)}.` }),
+    );
+  }
+  const w = contest.winner;
+  if (!w) return null;
+  return h(
+    'section',
+    { class: 'home-section contest contest-winner' },
+    h('p', { class: 'contest-kicker', text: `Vencedora ${contest.year}` }),
+    h('h2', { text: prizeTitle(contest.season, contest.year) }),
+    h(
+      'a',
+      { class: 'winner-card', href: `/casa/${w.id}`, 'data-link': true },
+      w.cover ? h('img', { src: photoUrl(w.cover, true), alt: '', decoding: 'async' }) : h('span', { class: 'feature-placeholder' }, icon('house')),
+      h(
+        'span',
+        { class: 'winner-text' },
+        h('strong', { text: w.title }),
+        starsRow(w.rating, w.ratingCount),
+        w.address ? h('span', { class: 'muted', text: w.address }) : null,
+      ),
+    ),
+    h(
+      'div',
+      { class: 'home-actions' },
+      h('a', { href: `/casa/${w.id}`, 'data-link': true, class: 'button secondary' }, icon('house'), 'Ver a casa'),
+      h('button', { type: 'button', class: 'button primary', onclick: () => sharePrize({ season: contest.season, year: contest.year, house: w }) }, icon('share'), 'Partilhar a vencedora'),
+    ),
+  );
+}
+
 export function renderHome(panel, { config, isCurrent }) {
   const t = seasonText();
   const contact = config?.contactEmail;
@@ -80,6 +127,7 @@ export function renderHome(panel, { config, isCurrent }) {
         h('a', { href: '/nova', 'data-link': true, class: 'button secondary' }, icon('camera'), 'Registar uma casa'),
       ),
     ),
+    contestSection(config?.contest, isCurrent),
     featuredSlot,
     h(
       'section',

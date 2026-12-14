@@ -3,11 +3,13 @@
 import type { Env } from './env';
 import { getSettings, type Season } from './settings';
 import { lightsText } from './hours';
+import { currentContest } from './contest';
 
 const SITE_URL = 'https://casasiluminadas.com';
 
-const SEASON_TEXT: Record<Season, { brand: string; tagline: string; lead: string; image: string; alt: string }> = {
+const SEASON_TEXT: Record<Season, { brand: string; tagline: string; lead: string; image: string; alt: string; prize: string }> = {
   christmas: {
+    prize: 'A casa mais iluminada de',
     brand: 'Casas Iluminadas',
     tagline: 'o mapa das casas mais iluminadas',
     lead: 'Descobre as casas mais iluminadas perto de ti, vê as fotos e vai lá ver as luzes ao vivo.',
@@ -15,6 +17,7 @@ const SEASON_TEXT: Record<Season, { brand: string; tagline: string; lead: string
     alt: 'Casas Iluminadas: o mapa das casas mais iluminadas',
   },
   halloween: {
+    prize: 'A casa mais assustadora de',
     brand: 'Casas Iluminadas',
     tagline: 'o mapa das casas mais assustadoras',
     lead: 'Descobre as casas mais assustadoras perto de ti, vê as fotos e vai lá, se tiveres coragem.',
@@ -64,7 +67,9 @@ export async function sharePage(req: Request, env: Env): Promise<Response> {
   const url = new URL(req.url);
   const { season } = await getSettings(env);
   const match = HOUSE_PATH.exec(url.pathname);
-  const preview = (match?.[1] && (await housePreview(env, match[1]))) || homePreview(season);
+  const contest = await currentContest(env, season);
+  const winnerOf = contest?.closed && contest.winner ? { id: contest.winner.id, year: contest.year } : null;
+  const preview = (match?.[1] && (await housePreview(env, match[1], season, winnerOf))) || homePreview(season, winnerOf);
 
   // Any path gives back index.html (single-page app); asking for / keeps it simple. No conditional
   // headers: a 304 for the static file would become an empty page once the tags are rewritten.
@@ -86,11 +91,16 @@ export async function sharePage(req: Request, env: Env): Promise<Response> {
   return new Response(req.method === 'HEAD' ? null : res.body, { status: 200, headers });
 }
 
-function homePreview(season: Season): Preview {
+interface WinnerOf {
+  id: string;
+  year: number;
+}
+
+function homePreview(season: Season, winnerOf: WinnerOf | null): Preview {
   const t = SEASON_TEXT[season];
   return {
     title: `${t.brand}: ${t.tagline}`,
-    description: t.lead,
+    description: winnerOf ? `Já conhecemos ${t.prize.charAt(0).toLowerCase()}${t.prize.slice(1)} ${winnerOf.year}. ${t.lead}` : t.lead,
     url: `${SITE_URL}/`,
     image: `${SITE_URL}${t.image}`,
     imageAlt: t.alt,
@@ -100,7 +110,7 @@ function homePreview(season: Season): Preview {
   };
 }
 
-async function housePreview(env: Env, id: string): Promise<Preview | null> {
+async function housePreview(env: Env, id: string, season: Season, winnerOf: WinnerOf | null): Promise<Preview | null> {
   const [houses, photos] = await env.DB.batch([
     env.DB.prepare(
       `SELECT id, title, description, address, rating_sum, rating_count, season, lights_on, lights_off
@@ -121,8 +131,9 @@ async function housePreview(env: Env, id: string): Promise<Preview | null> {
     : 'Ainda sem avaliações';
   const parts = [rating, house.address, lightsText(house.lights_on, house.lights_off), clip(house.description, 140), 'Vê as fotos e vai lá.'].filter(Boolean);
 
+  const won = winnerOf?.id === house.id && house.season === season;
   const preview: Preview = {
-    title: `${house.title} · ${t.brand}`,
+    title: won ? `${t.prize} ${winnerOf!.year}: ${house.title} · ${t.brand}` : `${house.title} · ${t.brand}`,
     description: parts.join(' · '),
     url: `${SITE_URL}/casa/${house.id}`,
     image: `${SITE_URL}${t.image}`,

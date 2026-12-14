@@ -1,4 +1,5 @@
 import type { Env } from '../env';
+import { currentContest, PRIOR_RATING, PRIOR_WEIGHT } from '../contest';
 import { logActivity } from '../activity';
 import { addPhotoBytes, assertPhotoBudget } from '../budget';
 import { HttpError, json, readMultipart } from '../http';
@@ -68,8 +69,6 @@ interface HouseRow {
 
 // Ranking uses a Bayesian average: a few ratings say little, so they are pulled towards a neutral score.
 // A house needs many real ratings to reach the top, which makes stuffing it with fake ones expensive.
-const PRIOR_RATING = 3.5;
-const PRIOR_WEIGHT = 5;
 
 function rankingScore(row: { rating_sum: number; rating_count: number }): number {
   return Math.round(((row.rating_sum + PRIOR_RATING * PRIOR_WEIGHT) / (row.rating_count + PRIOR_WEIGHT)) * 1000) / 1000;
@@ -217,11 +216,18 @@ export async function getHouse(env: Env, rawId: string): Promise<Response> {
       // Out-of-season houses can still be opened from an old link, but not changed.
       inSeason: house.season === season,
     },
+    contest: house.season === season ? contestForHouse(await currentContest(env, season), house.id) : null,
     photos: (photos?.results ?? []) as { id: string; width: number; height: number; kind: string; mime: string }[],
     comments: (
       (comments?.results ?? []) as { id: string; author: string; body: string; created_at: number; avatar: number; admin: number }[]
     ).map((c) => ({ id: c.id, author: c.author, body: c.body, createdAt: c.created_at, avatar: c.avatar, admin: c.admin === 1 })),
   });
+}
+
+/** What a house page needs of the contest: the countdown, whether ratings are closed, and whether it won. */
+function contestForHouse(contest: Awaited<ReturnType<typeof currentContest>>, houseId: string) {
+  if (!contest) return null;
+  return { year: contest.year, closesAt: contest.closesAt, closed: contest.closed, winner: contest.winner?.id === houseId };
 }
 
 interface PreparedPhoto {
