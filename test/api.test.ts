@@ -996,7 +996,7 @@ describe('abuse controls', () => {
     expect((await getHouse(id)).comments.map((x: any) => x.id)).not.toContain(third);
   });
 
-  it('puts owner removal requests first and ranks with a Bayesian score', async () => {
+  it('puts owner removal requests first and ranks by the lower bound of the rating', async () => {
     const id = await createHouse();
     await report('house', id, newIp(), 'other');
     const queue = (await (await call('/api/admin/queue?view=reported', { headers: auth })).json()) as any;
@@ -1006,7 +1006,8 @@ describe('abuse controls', () => {
     await call(`/api/houses/${rated}/rating`, { json: { stars: 5, deviceId: 'device-score-000001', turnstileToken: 't' } });
     const h = (await getHouse(rated)).house;
     const list = (await (await call(`/api/houses?bbox=${h.lng - 0.001},${h.lat - 0.001},${h.lng + 0.001},${h.lat + 0.001}`)).json()) as any;
-    expect(list.houses[0]).toMatchObject({ rating: 5, score: 3.75 });
+    // One 5-star vote: the mean with one ghost vote per star is 3.33, minus 1.65 standard errors.
+    expect(list.houses[0]).toMatchObject({ rating: 5, score: 2.404 });
   });
 
   it('refuses a Turnstile token solved on another site', async () => {
@@ -1539,6 +1540,35 @@ describe('contest', () => {
     expect(await testEnv.DB.prepare(`SELECT COUNT(*) AS n FROM contest_results`).first('n')).toBe(0);
     expect(await config()).toMatchObject({ closed: false });
     expect((await rate(second, 4, 'device-prevB-0000000001')).status).toBe(200);
+  });
+
+  it('ranks by the lower bound of the rating: one 5-star vote never beats fifty 4-star ones', async () => {
+    setClock(Date.UTC(2026, 11, 20, 18));
+    await testEnv.DB.prepare(`UPDATE houses SET season_year = 2025`).run();
+    const one = await createHouse({ title: 'Um voto de 5' });
+    const many = await createHouse({ title: 'Cinquenta de 4' });
+    const ten = await createHouse({ title: 'Dez de 5' });
+    const few = await createHouse({ title: 'Tres de 5' });
+    const now = Math.floor(Date.now() / 1000);
+    const add = (id: string, stars: number, n: number) =>
+      Array.from({ length: n }, (_, i) =>
+        testEnv.DB.prepare(
+          `INSERT INTO ratings (house_id, voter_hash, network_hash, stars, created_at, updated_at, held) VALUES (?1, ?2, ?2, ?3, ?4, ?4, 0)`,
+        ).bind(id, `${id}-${i}`, stars, now),
+      );
+    const { refreshHouseStats } = await import('../src/stats');
+    await testEnv.DB.batch([
+      ...add(one, 5, 1),
+      ...add(many, 4, 50),
+      ...add(ten, 5, 10),
+      ...add(few, 5, 3),
+      ...[one, many, ten, few].map((id) => refreshHouseStats(testEnv, id)),
+    ]);
+    const res = await call('/api/admin/contest-preview', { headers: { 'Cf-Access-Jwt-Assertion': await signAccess() } });
+    const order = ((await res.json()) as any).houses.map((h: any) => h.title);
+    expect(order).toEqual(['Dez de 5', 'Cinquenta de 4', 'Tres de 5', 'Um voto de 5']);
+    const featured = (await (await call('/api/featured')).json()) as any;
+    expect(featured.topRated.map((h: any) => h.title)).toEqual(order);
   });
 
   it('announces the Halloween winner on the 31st of October', async () => {

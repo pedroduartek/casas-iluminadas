@@ -1,5 +1,5 @@
 import type { Env } from '../env';
-import { currentContest, currentEdition, houseResult, PRIOR_RATING, PRIOR_WEIGHT } from '../contest';
+import { currentContest, currentEdition, houseResult, RANK_ORDER } from '../contest';
 import { logActivity } from '../activity';
 import { addPhotoBytes, assertPhotoBudget } from '../budget';
 import { HttpError, json, readMultipart } from '../http';
@@ -65,17 +65,14 @@ interface HouseRow {
   created_at: number;
   season: Season;
   season_year: number;
+  rating_score: number;
   lights_on: string | null;
   lights_off: string | null;
   view_count: number;
 }
 
-// Ranking uses a Bayesian average: a few ratings say little, so they are pulled towards a neutral score.
-// A house needs many real ratings to reach the top, which makes stuffing it with fake ones expensive.
-
-function rankingScore(row: { rating_sum: number; rating_count: number }): number {
-  return Math.round(((row.rating_sum + PRIOR_RATING * PRIOR_WEIGHT) / (row.rating_count + PRIOR_WEIGHT)) * 1000) / 1000;
-}
+// Ranking uses rating_score (see refreshHouseStats): a few ratings say little, so a house needs many
+// real ratings to reach the top, which makes stuffing it with fake ones expensive.
 
 function averageRating(row: { rating_sum: number; rating_count: number }): number | null {
   return row.rating_count > 0 ? Math.round((row.rating_sum / row.rating_count) * 10) / 10 : null;
@@ -110,7 +107,7 @@ export async function listHouses(req: Request, env: Env): Promise<Response> {
   // Only the active season's houses of this year are on the map; older ones stay in the database.
   const { season, year } = await currentEdition(env);
   const { results } = await env.DB.prepare(
-    `SELECT id, title, lat, lng, rating_sum, rating_count, comment_count, photo_count, cover_photo_id, view_count
+    `SELECT id, title, lat, lng, rating_sum, rating_count, rating_score, comment_count, photo_count, cover_photo_id, view_count
        FROM houses
       WHERE status = 'visible' AND season = ?6 AND season_year = ?7 AND lat BETWEEN ?1 AND ?2 AND lng BETWEEN ?3 AND ?4
       ORDER BY rating_count DESC, created_at DESC
@@ -127,7 +124,7 @@ export async function listHouses(req: Request, env: Env): Promise<Response> {
         lat: r.lat,
         lng: r.lng,
         rating: averageRating(r),
-        score: rankingScore(r),
+        score: Math.round(r.rating_score * 1000) / 1000,
         ratingCount: r.rating_count,
         commentCount: r.comment_count,
         photoCount: r.photo_count,
@@ -149,11 +146,11 @@ export async function featuredHouses(env: Env): Promise<Response> {
   const card = `id, title, address, rating_sum, rating_count, photo_count, cover_photo_id`;
   const [total, rated, recent] = await env.DB.batch([
     env.DB.prepare(`SELECT COUNT(*) AS n FROM houses WHERE status = 'visible' AND season = ?1 AND season_year = ?2`).bind(season, year),
-    // Same Bayesian score as the list: a single 5-star vote does not beat a well-loved house.
+    // Same score as the list and the contest: a single 5-star vote does not beat a well-loved house.
     env.DB.prepare(
-      `SELECT ${card} FROM houses WHERE status = 'visible' AND season = ?1 AND season_year = ?5 AND rating_count > 0
-        ORDER BY (rating_sum + ?2) / (rating_count + ?3) DESC, rating_count DESC LIMIT ?4`,
-    ).bind(season, PRIOR_RATING * PRIOR_WEIGHT, PRIOR_WEIGHT, FEATURED, year),
+      `SELECT ${card} FROM houses WHERE status = 'visible' AND season = ?1 AND season_year = ?3 AND rating_count > 0
+        ORDER BY ${RANK_ORDER} LIMIT ?2`,
+    ).bind(season, FEATURED, year),
     env.DB.prepare(
       `SELECT ${card} FROM houses WHERE status = 'visible' AND season = ?1 AND season_year = ?3
         ORDER BY created_at DESC, rowid DESC LIMIT ?2`,

@@ -64,7 +64,7 @@ export function renderRanking(panel, { isCurrent }) {
         body,
         h('p', { class: 'ranking-lead', text: `As avaliações fecharam a ${closingText(contest.closesAt)}. ${prizeTitle(contest.season, contest.year)} é a primeira; aqui está o lugar de cada casa avaliada.` }),
         h('ol', { class: 'house-list ranking-list' }, houses.map((house) => row(contest, houses.length, house))),
-        h('p', { class: 'muted ranking-foot', text: 'Só entram as casas com pelo menos uma avaliação. Usa o botão de partilha de cada casa para publicar o lugar em que ficou.' }),
+        h('p', { class: 'muted ranking-foot', text: 'A ordem conta com a média e com o número de avaliações: uma casa com poucas avaliações precisa de mais votos para provar que é mesmo das melhores, por isso uma só avaliação de 5 estrelas não passa à frente de muitas de 4. Só entram as casas com pelo menos uma avaliação.' }),
       );
     })
     .catch((err) => {

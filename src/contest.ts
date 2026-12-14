@@ -6,9 +6,6 @@ import { HttpError, json } from './http';
 import { getSettings, type Season } from './settings';
 import { nowSeconds } from './util';
 
-/** Same Bayesian average as the home page and the list: a few 5-star votes do not beat a well-loved house. */
-export const PRIOR_RATING = 3.5;
-export const PRIOR_WEIGHT = 5;
 
 const CLOSING_DAY: Record<Season, { month: number; day: number }> = {
   christmas: { month: 12, day: 24 },
@@ -100,8 +97,11 @@ export async function assertRatingsOpen(env: Env, now = nowSeconds()): Promise<v
   }
 }
 
-/** The contest order: the same Bayesian score as the ranking, then more ratings, then the earlier house. */
-const RANK_ORDER = `(rating_sum + ?3) / (rating_count + ?4) DESC, rating_count DESC, created_at ASC, id ASC`;
+/**
+ * The contest order: the rating score (see refreshHouseStats: a few 5-star votes do not beat a
+ * well-loved house), then more ratings, then the earlier house. Same order as the front page and the list.
+ */
+export const RANK_ORDER = `rating_score DESC, rating_count DESC, created_at ASC, id ASC`;
 
 const rankedKey = (season: Season, year: number) => `contest_ranked_${season}_${year}`;
 
@@ -119,8 +119,8 @@ async function freezeRanking(env: Env, season: Season, year: number): Promise<vo
               id, rating_sum, rating_count
          FROM houses
         WHERE status = 'visible' AND season = ?1 AND season_year = ?2 AND rating_count > 0
-          AND NOT EXISTS (SELECT 1 FROM settings WHERE key = ?5)`,
-    ).bind(season, year, PRIOR_RATING * PRIOR_WEIGHT, PRIOR_WEIGHT, key),
+          AND NOT EXISTS (SELECT 1 FROM settings WHERE key = ?3)`,
+    ).bind(season, year, key),
     env.DB.prepare(`INSERT OR IGNORE INTO settings (key, value, updated_at) VALUES (?1, '1', ?2)`).bind(key, nowSeconds()),
   ]);
 }
@@ -213,7 +213,7 @@ export async function contestPreview(env: Env): Promise<Response> {
       WHERE status = 'visible' AND season = ?1 AND season_year = ?2 AND rating_count > 0
       ORDER BY place`,
   )
-    .bind(season, year, PRIOR_RATING * PRIOR_WEIGHT, PRIOR_WEIGHT)
+    .bind(season, year)
     .all<RankedRow>();
   const houses: RankedHouse[] = results.map((r) => ({
     place: r.place,

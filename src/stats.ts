@@ -2,6 +2,19 @@ import type { Env } from './env';
 import { nowSeconds } from './util';
 
 /**
+ * The ranking score, from a house's ratings: the lower bound of a Bayesian credible interval for its
+ * average (Evan Miller, "Ranking Items With Star Ratings"). A Dirichlet prior adds one ghost rating on
+ * each of the 5 stars; the score is the mean minus 1.65 standard errors (95% one-sided). Few ratings
+ * mean a wide interval and a low score, and agreeing ratings score higher than scattered ones with the
+ * same average. Used for the contest, the front page and the list (migration 0016 holds the same SQL).
+ */
+const SCORE_SQL = `(
+  SELECT (s + 15.0) / (n + 5)
+         - 1.65 * sqrt(max((q + 55.0) / (n + 5) - ((s + 15.0) / (n + 5)) * ((s + 15.0) / (n + 5)), 0) / (n + 6))
+    FROM (SELECT COALESCE(SUM(stars), 0) AS s, COALESCE(SUM(stars * stars), 0) AS q, COUNT(*) AS n
+            FROM ratings WHERE house_id = ?1 AND held = 0))`;
+
+/**
  * Recomputes a house's counters from the source rows. Run in the same batch
  * (transaction) as the change, so the counters never drift.
  */
@@ -10,6 +23,7 @@ export function refreshHouseStats(env: Env, houseId: string): D1PreparedStatemen
     `UPDATE houses SET
        rating_sum    = (SELECT COALESCE(SUM(stars), 0) FROM ratings WHERE house_id = ?1 AND held = 0),
        rating_count  = (SELECT COUNT(*) FROM ratings WHERE house_id = ?1 AND held = 0),
+       rating_score  = ${SCORE_SQL},
        comment_count = (SELECT COUNT(*) FROM comments WHERE house_id = ?1 AND status = 'visible'),
        photo_count   = (SELECT COUNT(*) FROM photos WHERE house_id = ?1 AND status = 'visible'),
        cover_photo_id = (SELECT id FROM photos WHERE house_id = ?1 AND status = 'visible'
