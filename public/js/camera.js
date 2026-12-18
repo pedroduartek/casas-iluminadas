@@ -58,11 +58,13 @@ export async function prepareGalleryVideo(file) {
     const ctx = canvas.getContext('2d');
     const draw = () => ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
     draw();
-    const firstFrame = await new Promise((resolve, reject) =>
-      canvas.toBlob((blob) => (blob ? resolve(new File([blob], 'video.jpg', { type: 'image/jpeg' })) : reject(new Error('Não foi possível abrir este vídeo.'))), 'image/jpeg', 0.92),
-    );
-    const poster = await preparePhoto(firstFrame);
-    URL.revokeObjectURL(poster.preview);
+    const snapshot = () =>
+      new Promise((resolve, reject) =>
+        canvas.toBlob((blob) => (blob ? resolve(new File([blob], 'video.jpg', { type: 'image/jpeg' })) : reject(new Error('Não foi possível abrir este vídeo.'))), 'image/jpeg', 0.92),
+      );
+    // Phones often draw black before the first frame is decoded: take the poster ~1 s into the clip.
+    const posterAt = Math.min(1, (Number.isFinite(video.duration) ? video.duration : MAX_VIDEO_SECONDS) / 3);
+    let posterFrame = null;
 
     const chunks = [];
     const recorder = new MediaRecorder(canvas.captureStream(30), { mimeType: recordType, videoBitsPerSecond: 2_500_000 });
@@ -72,6 +74,7 @@ export async function prepareGalleryVideo(file) {
     const loop = () => {
       if (!drawing) return;
       draw();
+      if (!posterFrame && video.currentTime >= posterAt) posterFrame = snapshot();
       requestAnimationFrame(loop);
     };
     const stop = () => {
@@ -86,6 +89,8 @@ export async function prepareGalleryVideo(file) {
     await stopped;
     clearTimeout(limit);
     video.pause();
+    const poster = await preparePhoto(await (posterFrame ?? snapshot()));
+    URL.revokeObjectURL(poster.preview);
 
     const mime = recordType.split(';')[0];
     const clip = new Blob(chunks, { type: mime });
