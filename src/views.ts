@@ -4,8 +4,11 @@ import { HttpError, json } from './http';
 import { clientNetwork, nowSeconds, privateHash } from './util';
 import { parseId } from './validation';
 
-/** Visits counted per day across the site; past it they are not counted, so D1 stays in the free tier. */
-export const DAILY_VIEW_LIMIT = 20_000;
+/**
+ * Visits counted per day across the site; past it they are not counted. Each one costs about 9 row writes
+ * (indexes included) plus its later cleanup, and D1 stops the whole site at 100,000 a day on the free tier.
+ */
+export const DAILY_VIEW_LIMIT = 5_000;
 
 const today = () => Math.floor(nowSeconds() / 86400);
 

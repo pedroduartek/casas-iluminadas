@@ -7,10 +7,13 @@ export interface Limit {
   windowSeconds: number;
 }
 
-/** Fixed-window counters in D1, keyed by action and hashed client IP. */
+/**
+ * Fixed-window counters in D1, keyed by action and hashed client IP. A client already over its limit
+ * writes nothing more, so a flood of refused requests cannot use up D1's free daily writes.
+ */
 export async function rateLimit(env: Env, action: string, clientHash: string, limits: Limit[], cost = 1): Promise<void> {
   const now = nowSeconds();
-  const statements = limits.map(({ windowSeconds }) => {
+  const statements = limits.map(({ limit, windowSeconds }) => {
     const windowStart = Math.floor(now / windowSeconds) * windowSeconds;
     return env.DB.prepare(
       `INSERT INTO rate_limits (key, window_start, count) VALUES (?1, ?2, ?3)
@@ -18,14 +21,17 @@ export async function rateLimit(env: Env, action: string, clientHash: string, li
          count = CASE WHEN rate_limits.window_start = excluded.window_start
                       THEN rate_limits.count + excluded.count ELSE excluded.count END,
          window_start = excluded.window_start
-       RETURNING count, window_start`,
-    ).bind(`${action}:${windowSeconds}:${clientHash}`, windowStart, cost);
+         WHERE rate_limits.window_start != excluded.window_start OR rate_limits.count <= ?4
+       RETURNING count`,
+    ).bind(`${action}:${windowSeconds}:${clientHash}`, windowStart, cost, limit);
   });
-  const results = await env.DB.batch<{ count: number; window_start: number }>(statements);
+  const results = await env.DB.batch<{ count: number }>(statements);
   limits.forEach((rule, i) => {
     const row = results[i]?.results[0];
-    if (row && row.count > rule.limit) {
-      const retryAfter = Math.max(1, row.window_start + rule.windowSeconds - now);
+    // No row: the count was already past the limit.
+    if (!row || row.count > rule.limit) {
+      const windowStart = Math.floor(now / rule.windowSeconds) * rule.windowSeconds;
+      const retryAfter = Math.max(1, windowStart + rule.windowSeconds - now);
       throw new HttpError(
         429,
         'rate_limited',

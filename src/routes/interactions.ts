@@ -201,24 +201,28 @@ export async function removeRating(req: Request, env: Env, rawId: string): Promi
   }
   await requireActiveHouse(env, houseId);
   await assertRatingsOpen(env);
-  const ipHash = await privateHash(env, 'ip', clientNetwork(req));
-  await rateLimit(env, 'rating', ipHash, LIMITS.rating);
-
   const voterHash = await privateHash(env, 'device', body.deviceId);
   const previous = await env.DB.prepare(`SELECT stars FROM ratings WHERE house_id = ?1 AND voter_hash = ?2`)
     .bind(houseId, voterHash)
     .first<{ stars: number }>();
-  const [deleted] = await env.DB.batch([
-    env.DB.prepare(`DELETE FROM ratings WHERE house_id = ?1 AND voter_hash = ?2`).bind(houseId, voterHash),
-    refreshHouseStats(env, houseId),
-    ...(previous ? [logActivity(env, { action: 'rating_remove', houseId, detail: { stars: previous.stars }, network: ipHash })] : []),
-  ]);
+  let removed = false;
+  // There is no Turnstile here, so a request with nothing to remove must not write to D1.
+  if (previous) {
+    const ipHash = await privateHash(env, 'ip', clientNetwork(req));
+    await rateLimit(env, 'rating', ipHash, LIMITS.rating);
+    const [deleted] = await env.DB.batch([
+      env.DB.prepare(`DELETE FROM ratings WHERE house_id = ?1 AND voter_hash = ?2`).bind(houseId, voterHash),
+      refreshHouseStats(env, houseId),
+      logActivity(env, { action: 'rating_remove', houseId, detail: { stars: previous.stars }, network: ipHash }),
+    ]);
+    removed = (deleted?.meta.changes ?? 0) > 0;
+  }
   const row = await env.DB.prepare(`SELECT rating_sum, rating_count FROM houses WHERE id = ?1`)
     .bind(houseId)
     .first<{ rating_sum: number; rating_count: number }>();
   const count = row?.rating_count ?? 0;
   return json({
-    removed: (deleted?.meta.changes ?? 0) > 0,
+    removed,
     rating: count > 0 ? Math.round(((row?.rating_sum ?? 0) / count) * 10) / 10 : null,
     ratingCount: count,
   });
