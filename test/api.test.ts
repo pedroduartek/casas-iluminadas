@@ -161,6 +161,17 @@ async function getHouse(id: string): Promise<any> {
   return res.json();
 }
 
+describe('workers.dev host', () => {
+  it('serves no API there, and keeps the photos and pages', async () => {
+    const on = (path: string) =>
+      worker.fetch(new Request(`https://casas-iluminadas.example.workers.dev${path}`) as Request<unknown, IncomingRequestCfProperties>, testEnv as Env);
+    expect((await on('/api/houses')).status).toBe(403);
+    expect((await on('/api/admin/queue')).status).toBe(403);
+    expect((await on('/photos/missing.jpg')).status).toBe(404);
+    expect((await call('/api/houses')).status).toBe(200);
+  });
+});
+
 describe('houses', () => {
   it('creates, lists and shows a house', async () => {
     const id = await createHouse({ title: '  Casa   <b>bonita</b>  ' });

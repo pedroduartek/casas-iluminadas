@@ -176,6 +176,11 @@ async function handle(req: Request, env: Env): Promise<Response> {
   const url = new URL(req.url);
   const path = url.pathname;
 
+  // The zone's rate limiting rule can't cover workers.dev; its pages send visitors to the domain.
+  if (url.hostname.endsWith('.workers.dev') && path.startsWith('/api/')) {
+    throw new HttpError(403, 'wrong_host', 'Abre o site em casasiluminadas.com.');
+  }
+
   if (path.startsWith('/photos/')) {
     if (req.method !== 'GET' && req.method !== 'HEAD') throw new HttpError(405, 'method_not_allowed', 'Método não permitido.');
     return servePhoto(req, env, path);
