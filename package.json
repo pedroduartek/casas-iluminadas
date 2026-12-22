@@ -15,18 +15,16 @@
     "check": "npm run typecheck && npm run test"
   },
   "devDependencies": {
-    "@cloudflare/vitest-plugin": "^1.10.3",
-    "@cloudflare/workers-types": "^5.20261203.1",
+    "@cloudflare/vitest-plugin": "^1.13.2",
+    "@cloudflare/workers-types": "^5.20261217.1",
     "leaflet": "^1.9.4",
     "leaflet.markercluster": "^1.5.3",
-    "typescript": "^5.9.3",
-    "vitest": "^4.1.0",
-    "wrangler": "^4.171.0"
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2",
+    "wrangler": "^4.176.2"
   },
   "allowScripts": {
-    "esbuild@0.28.1": true,
     "esbuild@0.28.2": true,
-    "workerd@1.20260815.1": true,
-    "workerd@1.20261201.1": true
+    "workerd@1.20261217.1": true
   }
 }
