@@ -37,7 +37,7 @@ export function cleanText(input: unknown, rule: TextRule): string {
   return text;
 }
 
-const URL_LIKE = /(https?:\/\/|www\.|\b[a-z0-9-]{2,}\.(com|pt|net|org|io|ly|biz|xyz|shop|ru|cn)\b)/i;
+const URL_LIKE = /(https?:\/\/|www\.|\b[a-z0-9-]{2,}\.(com|pt|net|org|io|ly|biz|xyz|shop|ru|cn)\b|\b[a-z0-9-]+\.[a-z]{2,}\/\w)/i;
 const EMAIL_LIKE = /[^\s@]+@[^\s@]+\.[a-z]{2,}/i;
 // Portuguese numbers (9 digits from 2, 3 or 9) or international ones (+ or 00), also spaced out ("9 1 2.34-56 78").
 const PHONE_LIKE = /(?<!\d)(?:(?:\+|00)\s*\d{1,3}[\s.\-()]{0,3}\d(?:[\s.\-()]{0,2}\d){6,}|[239](?:[\s.\-_()]{0,2}\d){8})(?!\d)/;

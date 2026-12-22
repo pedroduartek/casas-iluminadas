@@ -296,6 +296,20 @@ describe('abuse protection', () => {
     expect(res.status).toBe(429);
     expect(Number(res.headers.get('Retry-After'))).toBeGreaterThan(0);
     expect((await call('/api/houses', { form: houseForm(), ip: newIp() })).status).toBe(201);
+
+    // Once over the limit, further requests are refused without writing the counters again.
+    const counters = () => testEnv.DB.prepare(`SELECT key, count FROM rate_limits WHERE key LIKE 'house:3600:%' ORDER BY key`).all();
+    const before = (await counters()).results;
+    const again = await call('/api/houses', { form: houseForm(), ip });
+    expect(again.status).toBe(429);
+    expect(Number(again.headers.get('Retry-After'))).toBeGreaterThan(0);
+    expect((await counters()).results).toEqual(before);
+  });
+
+  it('refuses links and contacts sent as the address', async () => {
+    for (const address of ['Liga 912 345 678', 'loja.com', 'wa.me/351912345678']) {
+      expect((await call('/api/houses', { form: houseForm({ address }) })).status).toBe(400);
+    }
   });
 
   it('refuses writes when secrets are missing', async () => {
@@ -895,7 +909,7 @@ describe('abuse controls', () => {
     ]) {
       expect((await comment(id, body)).status).toBe(201);
     }
-    for (const body of ['Liga 912-345-678', '+351 21 234 5678', 'loja ponto com']) {
+    for (const body of ['Liga 912-345-678', '+351 21 234 5678', 'loja ponto com', 'wa.me/351912345678', 'linktr.ee/loja']) {
       expect((await comment(id, body)).status).toBe(400);
     }
   });
@@ -1299,7 +1313,7 @@ describe('visits', () => {
   it('stops counting at the daily limit and cleans old days', async () => {
     const id = await createHouse();
     const day = Math.floor(Date.now() / 1000 / 86400);
-    await testEnv.DB.prepare(`INSERT OR REPLACE INTO usage_counters (name, value) VALUES (?1, 20000)`).bind(`views:${day}`).run();
+    await testEnv.DB.prepare(`INSERT OR REPLACE INTO usage_counters (name, value) VALUES (?1, 5000)`).bind(`views:${day}`).run();
     expect(await (await view(id, newIp())).json()).toEqual({ views: 0, counted: false });
     await testEnv.DB.batch([
       testEnv.DB.prepare(`INSERT INTO house_views (house_id, viewer_hash, day) VALUES (?1, 'old', ?2)`).bind(id, day - 3),
@@ -1308,7 +1322,7 @@ describe('visits', () => {
     const { cleanViews } = await import('../src/views');
     await testEnv.DB.batch(cleanViews(testEnv));
     expect(await testEnv.DB.prepare(`SELECT COUNT(*) AS n FROM house_views WHERE day < ?1`).bind(day - 1).first('n')).toBe(0);
-    expect(await testEnv.DB.prepare(`SELECT value FROM usage_counters WHERE name = ?1`).bind(`views:${day}`).first('value')).toBe(20000);
+    expect(await testEnv.DB.prepare(`SELECT value FROM usage_counters WHERE name = ?1`).bind(`views:${day}`).first('value')).toBe(5000);
     expect(await testEnv.DB.prepare(`SELECT COUNT(*) AS n FROM usage_counters WHERE name = ?1`).bind(`views:${day - 3}`).first('n')).toBe(0);
   });
 });

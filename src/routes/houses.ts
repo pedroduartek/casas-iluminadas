@@ -391,6 +391,7 @@ export async function createHouse(req: Request, env: Env): Promise<Response> {
   assertNoContactSpam(description, 'description');
   const address = cleanText(form.get('address'), { field: 'address', label: 'Morada', min: 0, max: 140 });
   if (/https?:\/\/|www\.|@/i.test(address)) throw invalid('address', 'Morada inválida.');
+  assertNoContactSpam(address, 'address');
   const lat = parseCoordinate(form.get('lat'), 'lat');
   const lng = parseCoordinate(form.get('lng'), 'lng');
   const lightsOn = parseLightsOn(form.get('lightsOn'));
