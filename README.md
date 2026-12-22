@@ -32,8 +32,8 @@ Houses from the other season stay stored and come back when the season switches 
 
 ## Protection against abuse
 
-- **Turnstile** on every write, verified on the server (`src/turnstile.ts`), including the hostname the token was solved on.
-- **Rate limits** per network and action, two windows each (`src/ratelimit.ts`). A network is the IPv4 address or the IPv6 /64, so rotating addresses inside one IPv6 block does not help. Only requests that passed Turnstile count, so bots cannot use up a shared mobile IP's limits.
+- **Turnstile** on every write except visit counts and removing your own rating, verified on the server (`src/turnstile.ts`), including the hostname the token was solved on.
+- **Rate limits** per network and action, two windows each (`src/ratelimit.ts`). A network is the IPv4 address or the IPv6 /64, so rotating addresses inside one IPv6 block does not help. Only requests that passed Turnstile count, so bots cannot use up a shared mobile IP's limits; address lookups and removing a rating have no Turnstile and count directly. A counter past its limit is not written again, so a flood of requests cannot use up D1's daily writes.
 - **Ratings**: one per device per house, at most 3 devices per network per house (for votes and reports an IPv6 network is the whole /48), and never from the network that registered the house. After new ratings from 12 different networks on one house in an hour, more are held until a moderator accepts or discards them. Rankings use a Bayesian average (prior 3.5, weight 5), so a handful of fake 5-star ratings does not reach the top.
 - **Same-origin check**: writes need an `Origin` header from the site itself.
 - **Honeypot** field in every form.
@@ -43,14 +43,14 @@ Houses from the other season stay stored and come back when the season switches 
 - **Blocked networks**: a moderator can block the network behind any house, photo or comment, and optionally hide everything it published. Blocked networks cannot publish, rate or report.
 - **Reports**: 3 reports (configurable) from different networks hide a photo or comment until a moderator reviews it at `/admin`; a whole house needs 2 more. Once a moderator approves an item after reports, reports no longer hide it on their own; new reports show up again in the queue. Rejecting a report about the content itself (inappropriate, people, spam) is a strike against the reporting network: with 2 strikes in 30 days its reports still reach the queue but no longer hide anything. Owner removal requests go first in the queue.
 - **Held content**: in approval mode (a setting) new houses, photos and comments wait for a moderator; the photos of a held house are approved one by one. Surge protection turns approval on by itself for 6 hours when 40 or more different networks (configurable) publish in one hour.
-- **No surprise bills**: hard ceilings in `src/budget.ts` keep R2 inside the free tier. New photos are refused (before anything is written) once stored photos reach 9 GB or 2,000 photos were added in 24 hours (at most ~124k R2 writes a month). On the Workers Free plan, Workers and D1 stop at their daily limits instead of charging, and photo reads go through the Worker, so they are capped by its 100k requests a day (under R2's free 10M reads a month). Stay on Workers Free and keep no public `r2.dev` URL on the bucket. The admin Overview shows usage against both ceilings.
+- **No surprise bills**: hard ceilings in `src/budget.ts` keep R2 inside the free tier. New photos are refused (before anything is written) once stored photos reach 9 GB or 2,000 photos were added in 24 hours (at most ~124k R2 writes a month). On the Workers Free plan, Workers and D1 stop at their daily limits instead of charging, and photo reads go through the Worker, so they are capped by its 100k requests a day (under R2's free 10M reads a month). Stay on Workers Free and keep no public `r2.dev` URL on the bucket. The admin Overview shows usage against both ceilings. Visits stop being counted at 5,000 a day (`src/views.ts`), because each one is about 9 of the 100,000 rows D1 may write in a day.
 - **Privacy**: raw IPs and device ids are never stored, only salted SHA-256 hashes. No cookies, no trackers.
 - **Headers**: strict CSP, HSTS, `X-Frame-Options: DENY`, `nosniff`, `Permissions-Policy` (`public/_headers`).
 - All SQL uses bound parameters; all user text is rendered with `textContent`.
 
 ## Local development
 
-Requires Node 20+.
+Requires Node 22.19+.
 
 ```sh
 npm install
