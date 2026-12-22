@@ -8,8 +8,8 @@ export interface Limit {
 }
 
 /**
- * Fixed-window counters in D1, keyed by action and hashed client IP. A client already over its limit
- * writes nothing more, so a flood of refused requests cannot use up D1's free daily writes.
+ * Fixed-window counters in D1, keyed by action and hashed client IP. A counter already past its
+ * limit is not written again, so a flood of refused requests cannot use up D1's free daily writes.
  */
 export async function rateLimit(env: Env, action: string, clientHash: string, limits: Limit[], cost = 1): Promise<void> {
   const now = nowSeconds();
