@@ -1649,3 +1649,166 @@ describe('one map per year', () => {
     expect(await testEnv.DB.prepare(`SELECT season_year FROM houses WHERE id = ?1`).bind(id).first('season_year')).toBe(2026);
   });
 });
+
+describe('running on its own', () => {
+  const auth = { 'Cf-Access-Jwt-Assertion': ADMIN_JWT };
+  const HOUR = 3_600_000;
+  const config = async () => (await (await call('/api/config')).json()) as any;
+  const sent: { to: string; subject: string; text: string }[] = [];
+  const mailEnv = { EMAIL: { send: async (m: any) => void sent.push(m) } as unknown as SendEmail };
+  const cron = (ms: number, extra: Partial<Env> = {}) =>
+    worker.scheduled({ scheduledTime: ms } as ScheduledController, { ...testEnv, ...mailEnv, ...extra } as Env);
+  const comment = (id: string, body: string) => call(`/api/houses/${id}/comments`, { json: { body, turnstileToken: 't' } });
+
+  beforeEach(async () => {
+    sent.length = 0;
+    // Only what each test holds or reports counts.
+    await testEnv.DB.batch([
+      testEnv.DB.prepare(`DELETE FROM reports`),
+      testEnv.DB.prepare(`UPDATE ratings SET held = 0`),
+      ...['houses', 'photos', 'comments'].map((t) => testEnv.DB.prepare(`UPDATE ${t} SET pending = 0`)),
+    ]);
+  });
+  afterEach(async () => {
+    await testEnv.DB.prepare(`DELETE FROM settings WHERE key NOT IN ('season', 'surge_limit')`).run();
+    await testEnv.DB.prepare(`UPDATE settings SET value = 'christmas' WHERE key = 'season'`).run();
+    await testEnv.DB.prepare(`UPDATE settings SET value = '0' WHERE key = 'surge_limit'`).run();
+    await testEnv.DB.prepare(`DELETE FROM contest_results`).run();
+  });
+
+  it('changes season by the calendar, Lisbon time, every year', async () => {
+    const at = async (ms: number) => {
+      setClock(ms);
+      const { season, offSeason } = await config();
+      return [season, offSeason];
+    };
+    for (const y of [2027, 2028, 2035]) {
+      expect(await at(Date.UTC(y, 0, 10))).toEqual(['christmas', false]);
+      expect(await at(Date.UTC(y, 5, 1))).toEqual(['christmas', true]);
+      expect(await at(Date.UTC(y, 7, 15))).toEqual(['christmas', true]);
+      // Midnight in Lisbon is 23:00 UTC in summer time.
+      expect(await at(Date.UTC(y, 8, 30, 22, 59))).toEqual(['christmas', true]);
+      expect(await at(Date.UTC(y, 8, 30, 23, 0))).toEqual(['halloween', false]);
+      expect(await at(Date.UTC(y, 10, 7, 23, 59))).toEqual(['halloween', false]);
+      expect(await at(Date.UTC(y, 10, 8))).toEqual(['christmas', false]);
+    }
+  });
+
+  it('keeps a manual season only until the next change in the calendar', async () => {
+    setClock(Date.UTC(2027, 7, 1));
+    const jwt = { 'Cf-Access-Jwt-Assertion': await signAccess() };
+    await call('/api/admin/settings', { headers: jwt, json: { season: 'halloween' } });
+    expect(await config()).toMatchObject({ season: 'halloween', offSeason: false });
+    await call('/api/admin/settings', { headers: jwt, json: { season: 'auto' } });
+    expect(await config()).toMatchObject({ season: 'christmas', offSeason: true });
+    setClock(Date.UTC(2027, 9, 10));
+    await call('/api/admin/settings', { headers: { 'Cf-Access-Jwt-Assertion': await signAccess() }, json: { season: 'christmas' } });
+    expect((await config()).season).toBe('christmas');
+    setClock(Date.UTC(2028, 9, 10));
+    expect((await config()).season).toBe('halloween');
+  });
+
+  it('publishes what a surge held after 24 hours, but not insults or blocked networks', async () => {
+    const id = await createHouse();
+    const start = Date.now();
+    await call('/api/admin/settings', { headers: auth, json: { surgeLimit: 1 } });
+    const held = (await (await call('/api/houses', { form: houseForm({}, 1) })).json()) as any;
+    expect(held.pending).toBe(true);
+    await comment(id, 'Que casa tão bonita');
+    await comment(id, 'Que 0t4rio fez isto');
+    const blocked = ((await (await comment(id, 'De uma rede bloqueada')).json()) as any).comment.id;
+    await testEnv.DB.prepare(
+      `INSERT INTO blocked_networks (network_hash, created_at) SELECT creator_hash, 0 FROM comments WHERE id = ?1`,
+    ).bind(blocked).run();
+
+    setClock(start + 23 * HOUR);
+    await cron(start + 23 * HOUR);
+    expect((await call(`/api/houses/${held.id}`)).status).toBe(404);
+    setClock(start + 25 * HOUR);
+    await cron(start + 25 * HOUR);
+    expect((await getHouse(held.id)).photos).toHaveLength(1);
+    const house = await getHouse(id);
+    expect(house.comments.map((c: any) => c.body)).toEqual(['Que casa tão bonita']);
+    expect(house.house.commentCount).toBe(1);
+  });
+
+  it('counts held ratings after 24 hours, and at the close whatever their age', async () => {
+    const hold = async (id: string, ms: number) => {
+      const t = Math.floor(ms / 1000);
+      await testEnv.DB.batch(
+        Array.from({ length: 5 }, (_, i) =>
+          testEnv.DB.prepare(
+            `INSERT INTO ratings (house_id, voter_hash, network_hash, stars, created_at, updated_at, held) VALUES (?1, ?2, ?2, 5, ?3, ?3, 1)`,
+          ).bind(id, `${id}-${i}`, t),
+        ),
+      );
+    };
+    const now = Date.UTC(2026, 11, 20, 12);
+    setClock(now);
+    await testEnv.DB.prepare(`UPDATE houses SET season_year = 2025`).run();
+    const early = await createHouse();
+    await hold(early, now);
+    setClock(now + 23 * HOUR);
+    await cron(now + 23 * HOUR);
+    expect((await getHouse(early)).house.ratingCount).toBe(0);
+    setClock(now + 24 * HOUR);
+    await cron(now + 24 * HOUR);
+    expect((await getHouse(early)).house.ratingCount).toBe(5);
+
+    const close = closingTime('christmas', 2026) * 1000;
+    const late = await createHouse();
+    await hold(late, close - HOUR);
+    setClock(close + 1000);
+    const ranking = (await (await call('/api/ranking')).json()) as any;
+    expect(ranking.houses.map((h: any) => [h.id, h.ratingCount])).toEqual([[early, 5], [late, 5]]);
+  });
+
+  it('emails an owner request at once and a daily summary only when something waits', async () => {
+    const day = Date.UTC(2026, 11, 1);
+    setClock(day);
+    const id = await createHouse({ title: 'A casa do dono' });
+    await cron(day + 9 * HOUR);
+    expect(sent).toEqual([]);
+
+    const ask = () =>
+      call('/api/reports', { envOverride: mailEnv, json: { type: 'house', id, reason: 'other', details: 'É a minha casa', turnstileToken: 't' } });
+    expect((await ask()).status).toBe(200);
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toMatchObject({ to: 'admin@example.com', subject: 'Pedido de remoção: A casa do dono' });
+    expect(sent[0]!.text).toContain('É a minha casa');
+    // A second request on the same item waits for the summary.
+    await ask();
+
+    await cron(day + 8 * HOUR);
+    expect(sent).toHaveLength(1);
+    await cron(day + 9 * HOUR);
+    expect(sent).toHaveLength(2);
+    expect(sent[1]!.text).toContain('1 item denunciado por rever');
+
+    const jwt = { 'Cf-Access-Jwt-Assertion': await signAccess() };
+    await call('/api/admin/moderate', { headers: jwt, json: { type: 'house', id, action: 'delete' } });
+    await cron(day + 9 * HOUR);
+    expect(sent).toHaveLength(2);
+  });
+
+  it('keeps going when a step fails, says so by email, and only then stops reporting itself healthy', async () => {
+    const ms = Date.UTC(2026, 11, 2, 9);
+    setClock(ms);
+    await cron(ms);
+    const health = async () => ((await (await call('/api/health')).json()) as any).cronOkAt;
+    expect(await health()).toBe(ms / 1000);
+    setClock(ms + 24 * HOUR);
+    const DB = new Proxy(testEnv.DB, {
+      get: (db, key) =>
+        key === 'prepare'
+          ? (sql: string) => {
+              if (sql.includes('release_at <=')) throw new Error('D1 down');
+              return db.prepare(sql);
+            }
+          : (db as any)[key].bind(db),
+    });
+    await cron(ms + 24 * HOUR, { DB });
+    expect(sent.at(-1)).toMatchObject({ subject: 'A tarefa automática do site falhou' });
+    expect(await health()).toBe(ms / 1000);
+  });
+});

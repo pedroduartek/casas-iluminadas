@@ -141,6 +141,12 @@ let pillRun = 0;
 
 function showContest(contest) {
   const run = ++pillRun;
+  if (config.offSeason) {
+    pill.hidden = false;
+    pill.href = '/';
+    fill(pill, icon('clock'), h('strong', { text: 'Voltamos em outubro' }));
+    return;
+  }
   if (!contest || (contest.closed && !contest.winner)) {
     pill.hidden = true;
     return;
@@ -263,8 +269,8 @@ async function start() {
     // Texts and the house form follow the season, so redraw if it differs from the remembered one.
     const changed = applySeason(config.season);
     showContest(config.contest);
-    // The front page shows the contact email from the config.
-    if (changed || location.pathname === '/') route();
+    // The front page shows the contact email from the config, and the list and front page the off-season message.
+    if (changed || location.pathname === '/' || (config.offSeason && location.pathname === '/lista')) route();
     if ('requestIdleCallback' in window) requestIdleCallback(preloadTurnstile);
     else setTimeout(preloadTurnstile, 2000);
   } catch (err) {

@@ -7,7 +7,7 @@ import { sanitizeJpeg, type CleanJpeg } from '../images';
 import { LIMITS, rateLimit } from '../ratelimit';
 import { assertNotBlocked, type Season } from '../settings';
 import { photoKey, refreshHouseStats } from '../stats';
-import { mustHoldNewContent, needsReview } from '../abuse';
+import { holdNewContent, needsReview, releaseAt, type Hold } from '../abuse';
 import { verifyTurnstile } from '../turnstile';
 import { placeName } from '../geocode';
 import { parseLightsOff, parseLightsOn } from '../hours';
@@ -317,7 +317,7 @@ async function storePhotos(
   houseId: string,
   photos: PreparedPhoto[],
   creatorHash: string,
-  hold = false,
+  hold: Hold = null,
 ): Promise<{ statements: D1PreparedStatement[]; keys: string[] }> {
   const now = nowSeconds();
   const statements: D1PreparedStatement[] = [];
@@ -338,8 +338,8 @@ async function storePhotos(
     statements.push(
       env.DB.prepare(
         `INSERT INTO photos (id, house_id, width, height, bytes, thumb_bytes, creator_hash, created_at, status, pending, kind, mime,
-                             content_hash)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)`,
+                             content_hash, release_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)`,
       ).bind(
         photoId,
         houseId,
@@ -354,6 +354,7 @@ async function storePhotos(
         photo.kind,
         photo.mime,
         photo.hash,
+        releaseAt(hold),
       ),
     );
   }
@@ -415,8 +416,8 @@ export async function createHouse(req: Request, env: Env): Promise<Response> {
   await rateLimit(env, 'house', ipHash, LIMITS.createHouse);
   if (photos.length) await rateLimit(env, 'photo', ipHash, LIMITS.photos, photos.length);
 
-  // In approval mode or during a surge the house waits for a moderator; its photos go with it.
-  const hold = needsReview(title, description, address) || (await mustHoldNewContent(env));
+  // In approval mode or during a surge the house waits; its photos go with it.
+  const hold = needsReview(title, description, address) ? 'review' : await holdNewContent(env);
   // Nobody types the address: the street and locality come from the point on the map.
   const place = address || (await placeName(env, lat, lng));
   const id = newId();
@@ -427,16 +428,16 @@ export async function createHouse(req: Request, env: Env): Promise<Response> {
     [
       env.DB.prepare(
         `INSERT INTO houses (id, title, description, address, lat, lng, season, creator_hash, created_at, updated_at, status, pending,
-                             lights_on, lights_off, season_year)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9, ?10, ?11, ?12, ?13, ?14)`,
-      ).bind(id, title, description, place, lat, lng, season, ipHash, now, hold ? 'hidden' : 'visible', hold ? 1 : 0, lightsOn, lightsOff, year),
+                             lights_on, lights_off, season_year, release_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9, ?10, ?11, ?12, ?13, ?14, ?15)`,
+      ).bind(id, title, description, place, lat, lng, season, ipHash, now, hold ? 'hidden' : 'visible', hold ? 1 : 0, lightsOn, lightsOff, year, releaseAt(hold)),
       ...statements,
       refreshHouseStats(env, id),
-      logActivity(env, { action: 'house_new', houseId: id, targetId: id, detail: mediaCount(photos), network: ipHash, pending: hold }),
+      logActivity(env, { action: 'house_new', houseId: id, targetId: id, detail: mediaCount(photos), network: ipHash, pending: hold !== null }),
     ],
     keys,
   );
-  return json({ id, pending: hold }, 201);
+  return json({ id, pending: hold !== null }, 201);
 }
 
 export async function addPhotos(req: Request, env: Env, rawId: string): Promise<Response> {
@@ -462,18 +463,18 @@ export async function addPhotos(req: Request, env: Env, rawId: string): Promise<
   await assertNotBlocked(env, ipHash);
   await rateLimit(env, 'photo', ipHash, LIMITS.photos, photos.length);
 
-  const hold = await mustHoldNewContent(env);
+  const hold = await holdNewContent(env);
   const { statements, keys } = await storePhotos(env, houseId, photos, ipHash, hold);
   await commitWithPhotos(
     env,
     [
       ...statements,
       refreshHouseStats(env, houseId),
-      logActivity(env, { action: 'photos_new', houseId, detail: mediaCount(photos), network: ipHash, pending: hold }),
+      logActivity(env, { action: 'photos_new', houseId, detail: mediaCount(photos), network: ipHash, pending: hold !== null }),
     ],
     keys,
   );
-  return json({ added: photos.length, pending: hold }, 201);
+  return json({ added: photos.length, pending: hold !== null }, 201);
 }
 
 const PHOTO_PATH = /^\/photos\/([A-Za-z0-9]{12})(-t\.jpg|\.jpg|\.mp4|\.webm)$/;

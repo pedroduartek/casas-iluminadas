@@ -1,16 +1,19 @@
+import { waitUntil } from 'cloudflare:workers';
 import type { Env } from '../env';
 import { HttpError, json, readJson } from '../http';
 import {
   EXTRA_REPORTS_FOR_HOUSE,
   MAX_REPORTER_STRIKES,
   STRIKE_EXPIRY_SECONDS,
-  mustHoldNewContent,
+  holdNewContent,
   needsReview,
+  releaseAt,
   normalizeForFilter,
   RATING_BURST_PER_HOUR,
 } from '../abuse';
 import { logActivity } from '../activity';
 import { logAdmin } from '../settings';
+import { emailOwnerRequest } from '../notify';
 import { LIMITS, rateLimit } from '../ratelimit';
 import { assertNotBlocked, getSettings } from '../settings';
 import { refreshHouseStats } from '../stats';
@@ -87,19 +90,19 @@ export async function addComment(req: Request, env: Env, rawId: string): Promise
   await assertNotBlocked(env, ipHash);
   await rateLimit(env, 'comment', ipHash, LIMITS.comment);
 
-  // Insults, approval mode or a surge: the comment waits for a moderator instead of being refused.
-  const hold = needsReview(author, text) || (await mustHoldNewContent(env));
+  // Insults, approval mode or a surge: the comment waits instead of being refused.
+  const hold = needsReview(author, text) ? 'review' : await holdNewContent(env);
   const id = newId();
   const avatar = randomAvatar();
   await env.DB.batch([
     env.DB.prepare(
-      `INSERT INTO comments (id, house_id, author, body, body_hash, creator_hash, created_at, status, pending, avatar)
-       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)`,
-    ).bind(id, houseId, author, text, bodyHash, ipHash, now, hold ? 'hidden' : 'visible', hold ? 1 : 0, avatar),
+      `INSERT INTO comments (id, house_id, author, body, body_hash, creator_hash, created_at, status, pending, avatar, release_at)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)`,
+    ).bind(id, houseId, author, text, bodyHash, ipHash, now, hold ? 'hidden' : 'visible', hold ? 1 : 0, avatar, releaseAt(hold)),
     refreshHouseStats(env, houseId),
-    logActivity(env, { action: 'comment_new', houseId, targetId: id, detail: { author, text: text.slice(0, 200) }, network: ipHash, pending: hold }),
+    logActivity(env, { action: 'comment_new', houseId, targetId: id, detail: { author, text: text.slice(0, 200) }, network: ipHash, pending: hold !== null }),
   ]);
-  return json({ comment: { id, author, body: text, createdAt: now, avatar }, pending: hold }, 201);
+  return json({ comment: { id, author, body: text, createdAt: now, avatar }, pending: hold !== null }, 201);
 }
 
 /** A comment from the admin board: no Turnstile or limits, shown at once as "Admin" with the admin's character. */
@@ -295,5 +298,6 @@ export async function report(req: Request, env: Env): Promise<Response> {
           }),
         ]),
   ]);
+  if (body.reason === 'other' && !already) waitUntil(emailOwnerRequest(env, targetType, targetId, target.house_id, details));
   return json({ ok: true, counted: (inserted?.meta.changes ?? 0) > 0 });
 }

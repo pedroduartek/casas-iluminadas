@@ -13,6 +13,8 @@ export interface Env {
   ACCESS_AUD?: string;
   ALLOWED_ORIGINS?: string;
   CONTACT_EMAIL?: string;
+  /** Sends the admin's emails; missing in tests. */
+  EMAIL?: SendEmail;
   /** Nominatim reverse endpoint for the street and locality of new houses; empty turns it off. */
   GEOCODER_URL?: string;
 }

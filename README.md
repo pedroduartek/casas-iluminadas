@@ -11,13 +11,23 @@ The UI is in Portuguese (pt-PT). It runs entirely on Cloudflare's free tier. The
 
 ## Seasons
 
-The site is in one season at a time, `christmas` or `halloween`, switched by hand in the admin board (Overview or Settings). The season decides:
+The site is in one season at a time, `christmas` or `halloween`, chosen by the calendar (`src/calendar.ts`): Halloween from 1 October to 7 November, Christmas the rest of the year. A season picked by hand in the admin board lasts until the calendar's next change. Between the end of the Christmas winner (120 days) and October the site says "Voltamos em outubro". The season decides:
 
 - the look (colours, map tint, star or pumpkin pins) and the texts;
 - which houses the map and list show;
 - the season stored on every new house (always the active one; the client cannot choose).
 
 Houses from the other season stay stored and come back when the season switches again. Opened by a direct link, they show read-only: no new photos, ratings or comments (`409 out_of_season`), but reports still work. Visitors see a switch within a minute (`/api/config` is cached for 30 seconds).
+
+## Running on its own
+
+A job runs every hour (`scheduled` in `src/index.ts`):
+
+- **Held for volume**: content held by surge protection, and ratings held by a burst, go through after 24 hours if nobody decided (`src/release.ts`). Ratings still held when the contest closes count. Insults, approval mode, reported items and blocked networks always wait for a moderator.
+- **Emails** (`src/notify.ts`): an owner's removal request is emailed at once; at 09:00 UTC a summary goes out only if something waits for a decision. They go to the first address in `ADMIN_EMAILS`, which must be verified in Cloudflare Email Routing (enabled on the zone).
+- **Health**: `/api/health` says when the job last finished without errors; [prod-monitor](https://github.com/pedroduartek/prod-monitor) checks it and the map every day.
+
+Backups run weekly from a separate private repository.
 
 ## Stack
 

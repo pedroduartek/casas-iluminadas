@@ -10,6 +10,7 @@ import { clientNetwork, ID_PATTERN, newId, nowSeconds, privateHash } from '../ut
 import { cleanText, invalid, parseCoordinate, parseId } from '../validation';
 import { contentHash, findNearbyHouse, MAX_PHOTO_BYTES, MAX_PHOTO_SIDE, MAX_THUMB_BYTES, MAX_THUMB_SIDE } from './houses';
 import { placeName } from '../geocode';
+import { nextSeasonSwitch } from '../calendar';
 import { seasonYear } from '../contest';
 import { parseLightsOff, parseLightsOn } from '../hours';
 import { ADMIN_CREATOR, parseTargetType, TARGET_TABLE } from './interactions';
@@ -250,7 +251,7 @@ export async function adminRotatePhoto(req: Request, env: Env, rawId: string): P
   const photoId = parseId(rawId);
   const old = await env.DB.prepare(
     `SELECT house_id, kind, status, pending, approved, report_count, reviewed_reports, creator_hash, created_at,
-            COALESCE(sort_id, id) AS sort_id
+            COALESCE(sort_id, id) AS sort_id, release_at
        FROM photos WHERE id = ?1 AND status != 'deleted'`,
   )
     .bind(photoId)
@@ -265,6 +266,7 @@ export async function adminRotatePhoto(req: Request, env: Env, rawId: string): P
       creator_hash: string;
       created_at: number;
       sort_id: string;
+      release_at: number | null;
     }>();
   if (!old) throw new HttpError(404, 'not_found', 'Não encontrado.');
   if (old.kind !== 'photo') throw invalid('id', 'Só as fotos podem ser rodadas.');
@@ -292,8 +294,8 @@ export async function adminRotatePhoto(req: Request, env: Env, rawId: string): P
       addPhotoBytes(env, bytes),
       env.DB.prepare(
         `INSERT INTO photos (id, house_id, width, height, bytes, thumb_bytes, creator_hash, created_at, status, pending, approved,
-                             report_count, reviewed_reports, kind, mime, content_hash, sort_id)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, 'photo', 'image/jpeg', ?14, ?15)`,
+                             report_count, reviewed_reports, kind, mime, content_hash, sort_id, release_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, 'photo', 'image/jpeg', ?14, ?15, ?16)`,
       ).bind(
         newPhotoId,
         old.house_id,
@@ -310,6 +312,7 @@ export async function adminRotatePhoto(req: Request, env: Env, rawId: string): P
         old.reviewed_reports,
         await contentHash(photo.data),
         old.sort_id,
+        old.release_at,
       ),
       env.DB.prepare(`UPDATE reports SET target_id = ?2 WHERE target_type = 'photo' AND target_id = ?1`).bind(photoId, newPhotoId),
       env.DB.prepare(`UPDATE photos SET status = 'deleted' WHERE id = ?1`).bind(photoId),
@@ -499,8 +502,10 @@ export async function adminUpdateSettings(req: Request, env: Env): Promise<Respo
   const statements: D1PreparedStatement[] = [];
   const changes: string[] = [];
   if (body.season !== undefined) {
-    if (!isSeason(body.season)) throw invalid('season', 'Época inválida.');
-    statements.push(setSetting(env, 'season', body.season));
+    if (body.season !== 'auto' && !isSeason(body.season)) throw invalid('season', 'Época inválida.');
+    // A manual choice lasts until the calendar's next change, so a forgotten one never costs a season.
+    if (body.season === 'auto') statements.push(setSetting(env, 'season_until', '0'));
+    else statements.push(setSetting(env, 'season', body.season), setSetting(env, 'season_until', String(nextSeasonSwitch(nowSeconds()))));
     changes.push(`season=${body.season}`);
   }
   if (body.reportThreshold !== undefined) {

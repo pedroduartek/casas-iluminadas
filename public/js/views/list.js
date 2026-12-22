@@ -8,7 +8,7 @@ const RADII_KM = [2, 5, 10, 25, 50];
 const DEFAULT_RADIUS_KM = 5;
 const KM_PER_DEGREE = 111;
 
-export function renderList(panel) {
+export function renderList(panel, { config } = {}) {
   let sort = storageGet('listSort', 'near');
   let radiusKm = RADII_KM.includes(storageGet('listRadius', DEFAULT_RADIUS_KM)) ? storageGet('listRadius', DEFAULT_RADIUS_KM) : DEFAULT_RADIUS_KM;
   let houses = [];
@@ -111,7 +111,9 @@ export function renderList(panel) {
     }
     if (rows.length === 0) {
       fill(listEl,
-        h('li', { class: 'empty' }, h('p', { text: `Ainda não há casas num raio de ${radiusKm} km.` }), h('a', { href: '/nova', 'data-link': true, class: 'button primary', text: 'Registar a primeira' })),
+        config?.offSeason
+          ? h('li', { class: 'empty' }, h('p', { text: 'Voltamos em outubro, com o Halloween e depois o Natal.' }))
+          : h('li', { class: 'empty' }, h('p', { text: `Ainda não há casas num raio de ${radiusKm} km.` }), h('a', { href: '/nova', 'data-link': true, class: 'button primary', text: 'Registar a primeira' })),
       );
       return;
     }

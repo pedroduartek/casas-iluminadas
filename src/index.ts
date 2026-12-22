@@ -22,7 +22,9 @@ import {
   requireAdmin,
 } from './routes/admin';
 import { contestPreview, currentContest, rankingResponse, settleContest } from './contest';
-import { getSettings } from './settings';
+import { emailAdmin, emailPending } from './notify';
+import { releaseHeld } from './release';
+import { getSettings, setSetting } from './settings';
 import { isSharePage, sharePage } from './share';
 import { addPhotos, createHouse, featuredHouses, getHouse, listHouses, servePhoto } from './routes/houses';
 import { addAdminComment, addComment, rateHouse, removeRating, report } from './routes/interactions';
@@ -47,12 +49,21 @@ const routes: Route[] = [
     method: 'GET',
     pattern: /^\/api\/config$/,
     handler: async (_req, env) => {
-      const { season, contactEmail } = await getSettings(env);
+      const { season, seasonUntil, contactEmail } = await getSettings(env);
       const contest = await currentContest(env, season);
       // Short cache: a season switch reaches visitors within a minute.
-      return json({ turnstileSiteKey: env.TURNSTILE_SITE_KEY, contactEmail, season, contest }, 200, {
+      return json({ turnstileSiteKey: env.TURNSTILE_SITE_KEY, contactEmail, season, contest, offSeason: !contest && !seasonUntil }, 200, {
         'Cache-Control': 'public, max-age=30',
       });
+    },
+  },
+  {
+    method: 'GET',
+    pattern: /^\/api\/health$/,
+    // For the daily monitor: when the hourly job last finished without errors.
+    handler: async (_req, env) => {
+      const row = await env.DB.prepare(`SELECT value FROM settings WHERE key = 'cron_ok_at'`).first<{ value: string }>();
+      return json({ cronOkAt: Number(row?.value ?? 0) }, 200, { 'Cache-Control': 'no-store' });
     },
   },
   { method: 'GET', pattern: /^\/api\/houses$/, handler: (req, env) => listHouses(req, env) },
@@ -213,13 +224,37 @@ export default {
     }
   },
 
-  async scheduled(_controller, env): Promise<void> {
-    // Old rate-limit windows are useless after two days.
-    await env.DB.batch([
-      env.DB.prepare(`DELETE FROM rate_limits WHERE window_start < ?1`).bind(nowSeconds() - 2 * 86400),
-      ...cleanViews(env),
-      cleanActivity(env),
-    ]);
-    await settleContest(env);
+  /** Every hour. Each step runs even if another fails; a failure is emailed, at most twice a day. */
+  async scheduled(controller, env): Promise<void> {
+    const hour = new Date(controller.scheduledTime).getUTCHours();
+    const steps: [string, () => Promise<unknown>][] = [
+      ['release held content', () => releaseHeld(env)],
+      ['settle contest', () => settleContest(env)],
+    ];
+    if (hour === 4) {
+      steps.push([
+        'clean old rows',
+        // Old rate-limit windows are useless after two days.
+        () =>
+          env.DB.batch([
+            env.DB.prepare(`DELETE FROM rate_limits WHERE window_start < ?1`).bind(nowSeconds() - 2 * 86400),
+            ...cleanViews(env),
+            cleanActivity(env),
+          ]),
+      ]);
+    }
+    if (hour === 9) steps.push(['email what is pending', () => emailPending(env)]);
+
+    const failed: string[] = [];
+    for (const [name, run] of steps) {
+      try {
+        await run();
+      } catch (err) {
+        console.error(`cron step failed: ${name}`, err);
+        failed.push(`${name}: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+    if (failed.length === 0) await setSetting(env, 'cron_ok_at', String(nowSeconds())).run();
+    else if (hour === 4 || hour === 9) await emailAdmin(env, 'A tarefa automática do site falhou', failed.join('\n'));
   },
 } satisfies ExportedHandler<Env>;

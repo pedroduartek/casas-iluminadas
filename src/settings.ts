@@ -1,4 +1,5 @@
 import type { Env } from './env';
+import { calendarSeason } from './calendar';
 import { HttpError } from './http';
 import { nowSeconds } from './util';
 
@@ -9,6 +10,8 @@ export type Moderation = 'open' | 'review';
 
 export interface Settings {
   season: Season;
+  /** Until this time (seconds) the admin's choice of season replaces the calendar's; 0 when the calendar decides. */
+  seasonUntil: number;
   reportThreshold: number;
   contactEmail: string;
   /** 'open' publishes at once; 'review' holds new houses, photos and comments for a moderator. */
@@ -31,10 +34,14 @@ export function isSeason(value: unknown): value is Season {
 export async function getSettings(env: Env): Promise<Settings> {
   const { results } = await env.DB.prepare(`SELECT key, value FROM settings`).all<{ key: string; value: string }>();
   const map = new Map(results.map((r) => [r.key, r.value]));
-  const season = map.get('season');
+  const now = nowSeconds();
+  const chosen = map.get('season');
+  const until = intSetting(map.get('season_until'), 0, Number.MAX_SAFE_INTEGER, 0);
+  const manual = until > now && isSeason(chosen);
   const threshold = Number(map.get('report_threshold'));
   return {
-    season: isSeason(season) ? season : 'christmas',
+    season: manual ? chosen : calendarSeason(now),
+    seasonUntil: manual ? until : 0,
     reportThreshold: Number.isInteger(threshold) && threshold >= 1 && threshold <= 50 ? threshold : DEFAULT_REPORT_THRESHOLD,
     contactEmail: map.get('contact_email') ?? env.CONTACT_EMAIL ?? '',
     moderation: map.get('moderation') === 'review' ? 'review' : 'open',

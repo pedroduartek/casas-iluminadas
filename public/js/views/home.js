@@ -107,6 +107,17 @@ function contestSection(contest, isCurrent) {
   );
 }
 
+// Between the end of one Christmas and the next Halloween.
+function offSeasonSection() {
+  return h(
+    'section',
+    { class: 'home-section contest' },
+    h('p', { class: 'contest-kicker', text: 'Até já' }),
+    h('h2', { text: 'Voltamos em outubro' }),
+    h('p', { class: 'contest-lead', text: 'O Halloween começa a 1 de outubro e o Natal a 8 de novembro. Nessa altura o mapa volta a encher-se de casas.' }),
+  );
+}
+
 export function renderHome(panel, { config, isCurrent }) {
   const t = seasonText();
   const contact = config?.contactEmail;
@@ -125,10 +136,10 @@ export function renderHome(panel, { config, isCurrent }) {
         'div',
         { class: 'home-actions' },
         h('a', { href: '/mapa', 'data-link': true, class: 'button primary' }, icon('pin'), 'Ver o mapa'),
-        h('a', { href: '/nova', 'data-link': true, class: 'button secondary' }, icon('camera'), 'Registar uma casa'),
+        config?.offSeason ? null : h('a', { href: '/nova', 'data-link': true, class: 'button secondary' }, icon('camera'), 'Registar uma casa'),
       ),
     ),
-    contestSection(config?.contest, isCurrent),
+    config?.offSeason ? offSeasonSection() : contestSection(config?.contest, isCurrent),
     featuredSlot,
     h(
       'section',

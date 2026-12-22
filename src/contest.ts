@@ -3,9 +3,10 @@
 // first request after the close (or the daily cron) and stored, so later moderation never changes it.
 import type { Env } from './env';
 import { HttpError, json } from './http';
+import { lisbonTime } from './calendar';
 import { getSettings, type Season } from './settings';
+import { refreshHouses } from './stats';
 import { nowSeconds } from './util';
-
 
 const CLOSING_DAY: Record<Season, { month: number; day: number }> = {
   christmas: { month: 12, day: 24 },
@@ -36,28 +37,10 @@ export interface Contest {
   winner: ContestWinner | null;
 }
 
-/** Minutes Lisbon is ahead of UTC at a given instant. */
-function lisbonOffsetMinutes(ms: number): number {
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone: 'Europe/Lisbon',
-    hourCycle: 'h23',
-    year: 'numeric',
-    month: 'numeric',
-    day: 'numeric',
-    hour: 'numeric',
-    minute: 'numeric',
-  }).formatToParts(new Date(ms));
-  const get = (type: string) => Number(parts.find((p) => p.type === type)?.value);
-  const asUtc = Date.UTC(get('year'), get('month') - 1, get('day'), get('hour'), get('minute'));
-  return Math.round((asUtc - Math.floor(ms / 60000) * 60000) / 60000);
-}
-
 /** 23:59 Lisbon time on the season's closing day of a year, in seconds. */
 export function closingTime(season: Season, year: number): number {
   const { month, day } = CLOSING_DAY[season];
-  const local = Date.UTC(year, month - 1, day, 23, 59);
-  const ms = local - lisbonOffsetMinutes(local) * 60000;
-  return Math.floor(ms / 1000);
+  return lisbonTime(year, month, day, 23, 59);
 }
 
 /** The closing time nearest to now: this year's, or last year's in the first weeks of a new year. */
@@ -109,9 +92,22 @@ const rankedKey = (season: Season, year: number) => `contest_ranked_${season}_${
 async function freezeRanking(env: Env, season: Season, year: number): Promise<void> {
   const key = rankedKey(season, year);
   if (await env.DB.prepare(`SELECT 1 AS done FROM settings WHERE key = ?1`).bind(key).first()) return;
+  // Ratings still held at the close count: nobody discarded them, and after this they never could.
+  const { results: held } = await env.DB.prepare(
+    `SELECT DISTINCT r.house_id AS id FROM ratings r JOIN houses h ON h.id = r.house_id
+      WHERE r.held = 1 AND h.season = ?1 AND h.season_year = ?2`,
+  )
+    .bind(season, year)
+    .all<{ id: string }>();
+  const ids = held.map((h) => h.id);
   // One transaction: a second request racing this one finds the marker and inserts nothing.
-  // Ratings waiting for review do not count: they are already left out of rating_sum and rating_count.
   await env.DB.batch([
+    ...(ids.length
+      ? [
+          env.DB.prepare(`UPDATE ratings SET held = 0 WHERE held = 1 AND house_id IN (SELECT value FROM json_each(?1))`).bind(JSON.stringify(ids)),
+          refreshHouses(env, ids),
+        ]
+      : []),
     env.DB.prepare(
       `INSERT OR IGNORE INTO contest_results (season, year, rank, house_id, rating_sum, rating_count)
        SELECT ?1, ?2,

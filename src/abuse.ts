@@ -1,6 +1,7 @@
 // Controls against people gaming the site without accounts: held content, publishing surges,
 // rating bursts and reporters whose reports keep being rejected.
 import type { Env } from './env';
+import { AUTO_RELEASE_SECONDS } from './release';
 import { getSettings, logAdmin, setSetting } from './settings';
 import { nowSeconds } from './util';
 
@@ -17,15 +18,22 @@ export const STRIKE_REASONS = ['inappropriate', 'people', 'spam'] as const;
 /** Hiding a whole house hurts more than hiding a photo or comment, so it needs more reports. */
 export const EXTRA_REPORTS_FOR_HOUSE = 2;
 
+/** 'review' waits for a moderator; 'surge' is published on its own after a day (see release.ts). */
+export type Hold = 'review' | 'surge' | null;
+
+/** The release_at of held content. */
+export const releaseAt = (hold: Hold): number | null => (hold === 'surge' ? nowSeconds() + AUTO_RELEASE_SECONDS : null);
+
 /**
- * Whether new content must wait for a moderator: approval mode, an active surge, or a surge that this
+ * Whether new content must wait: approval mode, an active surge, or a surge that this
  * request trips (too many different networks publishing in the last hour).
  */
-export async function mustHoldNewContent(env: Env): Promise<boolean> {
+export async function holdNewContent(env: Env): Promise<Hold> {
   const settings = await getSettings(env);
   const now = nowSeconds();
-  if (settings.moderation === 'review' || settings.surgeUntil > now) return true;
-  if (settings.surgeLimit === 0) return false;
+  if (settings.moderation === 'review') return 'review';
+  if (settings.surgeUntil > now) return 'surge';
+  if (settings.surgeLimit === 0) return null;
   const since = Math.max(now - 3600, settings.surgeResetAt);
   const row = await env.DB.prepare(
     `SELECT COUNT(DISTINCT creator_hash) AS total FROM (
@@ -35,12 +43,12 @@ export async function mustHoldNewContent(env: Env): Promise<boolean> {
   )
     .bind(since)
     .first<{ total: number }>();
-  if ((row?.total ?? 0) < settings.surgeLimit) return false;
+  if ((row?.total ?? 0) < settings.surgeLimit) return null;
   await env.DB.batch([
     setSetting(env, 'surge_until', String(now + SURGE_HOLD_SECONDS)),
     logAdmin(env, 'surge_on', '', '', `${row?.total} redes publicaram na última hora`),
   ]);
-  return true;
+  return 'surge';
 }
 
 // Strong insults and slurs (pt-PT). Text with them is held for review, not refused: a refusal only teaches people to

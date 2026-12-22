@@ -22,6 +22,7 @@ const ACTION_LABELS = {
   block_hide_all: 'Bloqueou e ocultou tudo da rede de',
   unblock: 'Desbloqueou',
   settings: 'Mudou as definições',
+  auto_release: 'Publicado automaticamente ao fim de 24 horas',
   surge_on: 'Proteção de pico ligada automaticamente',
   ratings_accept: 'Aceitou avaliações retidas de',
   ratings_discard: 'Descartou avaliações retidas de',
@@ -498,7 +499,7 @@ async function renderOverview(isCurrent) {
           'div',
           { class: 'admin-alert' },
           h('strong', { text: 'Proteção de pico ligada' }),
-          h('p', { text: `Houve demasiadas publicações numa hora. Até ${new Date(stats.settings.surgeUntil * 1000).toLocaleString('pt-PT')}, tudo o que é novo fica à espera de aprovação.` }),
+          h('p', { text: `Houve demasiadas publicações numa hora. Até ${new Date(stats.settings.surgeUntil * 1000).toLocaleString('pt-PT')}, tudo o que é novo fica retido 24 horas, ou até decidires.` }),
           button('Desligar agora', () => endSurge(), 'primary'),
         )
       : null,
@@ -539,6 +540,13 @@ async function renderOverview(isCurrent) {
       button('Simular Fim do Concurso', () => window.open('/?simular=fim-do-concurso', '_blank', 'noopener'), 'primary'),
     ),
     h('h2', { class: 'admin-subtitle', text: 'Épocas' }),
+    h('p', {
+      class: 'muted',
+      text: stats.settings.seasonUntil
+        ? `Época escolhida à mão até ${dayText(stats.settings.seasonUntil)}. Depois volta a mudar sozinha.`
+        : 'A época muda sozinha: Halloween de 1 de outubro a 7 de novembro, Natal no resto do ano.',
+    }),
+    stats.settings.seasonUntil ? button('Voltar já ao automático', () => switchSeason('auto')) : null,
     h('div', { class: 'admin-cards' }, Object.keys(SEASON_LABELS).map(seasonCard)),
     h('h2', { class: 'admin-subtitle', text: 'Registo de ações' }),
     log.entries.length
@@ -562,10 +570,13 @@ async function renderOverview(isCurrent) {
   );
 }
 
+const dayText = (seconds) => new Date(seconds * 1000).toLocaleDateString('pt-PT', { day: 'numeric', month: 'long', timeZone: 'Europe/Lisbon' });
+
 async function switchSeason(season) {
+  const auto = season === 'auto';
   const ok = await confirmDialog({
-    title: `Mudar para ${SEASON_LABELS[season]}?`,
-    message: `O site passa a mostrar só as casas de ${SEASON_LABELS[season]} e as casas novas ficam registadas como ${SEASON_LABELS[season]}. As casas da outra época ficam guardadas e as deste ano voltam quando mudares outra vez. Casas de anos anteriores nunca voltam ao mapa. Os visitantes veem a mudança em menos de um minuto.`,
+    title: auto ? 'Voltar ao automático?' : `Mudar para ${SEASON_LABELS[season]}?`,
+    message: auto ? 'A época passa já a ser a do calendário.' : `O site passa a mostrar só as casas de ${SEASON_LABELS[season]} e as casas novas ficam registadas como ${SEASON_LABELS[season]}. As casas da outra época ficam guardadas e as deste ano voltam quando mudares outra vez. Casas de anos anteriores nunca voltam ao mapa. Os visitantes veem a mudança em menos de um minuto. A escolha dura até à próxima mudança automática.`,
     confirmLabel: 'Mudar',
   });
   if (!ok) return;
@@ -772,10 +783,11 @@ async function renderSettings(isCurrent) {
   const { settings } = await getJson('/api/admin/settings');
   if (!isCurrent()) return;
   setSeasonBadge(settings.season);
+  const activeSeason = settings.seasonUntil ? settings.season : 'auto';
   const season = h(
     'select',
     {},
-    Object.entries(SEASON_LABELS).map(([value, label]) => h('option', { value, text: label, selected: value === settings.season })),
+    [['auto', 'Automática (recomendado)'], ...Object.entries(SEASON_LABELS)].map(([value, label]) => h('option', { value, text: label, selected: value === activeSeason })),
   );
   const threshold = h('input', { type: 'number', min: 1, max: 50, step: 1, required: true, value: String(settings.reportThreshold), inputmode: 'numeric' });
   const email = h('input', { type: 'email', maxlength: 120, value: settings.contactEmail, placeholder: 'ola@exemplo.pt' });
@@ -791,17 +803,17 @@ async function renderSettings(isCurrent) {
   const form = h(
     'form',
     { class: 'admin-settings' },
-    field('Época ativa', season, 'Muda o tema do site, as casas que aparecem e o tipo das casas novas.'),
+    field('Época ativa', season, 'Automática: Halloween de 1 de outubro a 7 de novembro, Natal no resto do ano. Uma escolha à mão dura até à próxima mudança automática.'),
     field('Denúncias para ocultar automaticamente', threshold, 'Denúncias de redes diferentes que ocultam uma foto ou comentário até ser revisto. Uma casa precisa de mais 2. Não contam redes cujas denúncias já rejeitaste 2 vezes, e um item que aprovaste depois de denúncias nunca é ocultado automaticamente.'),
     field('Email de contacto', email, 'Aparece na página Sobre. Deixa vazio para não mostrar.'),
     field('Publicação', moderation, 'Com aprovação, as casas, fotos e comentários novos só aparecem depois de os aprovares em Denúncias, Por aprovar.'),
-    field('Proteção de pico', surgeLimit, 'Redes diferentes a publicar (casas, fotos ou comentários) numa hora que ligam a aprovação obrigatória durante 6 horas. 0 desliga.'),
+    field('Proteção de pico', surgeLimit, 'Redes diferentes a publicar (casas, fotos ou comentários) numa hora que ligam a retenção durante 6 horas. O que fica retido publica-se sozinho ao fim de 24 horas, se não decidires antes. 0 desliga.'),
     h('button', { type: 'submit', class: 'button primary', text: 'Guardar' }),
   );
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
     const changes = {};
-    if (season.value !== settings.season) changes.season = season.value;
+    if (season.value !== activeSeason) changes.season = season.value;
     if (Number(threshold.value) !== settings.reportThreshold) changes.reportThreshold = Number(threshold.value);
     if (email.value.trim() !== settings.contactEmail) changes.contactEmail = email.value.trim();
     if (moderation.value !== settings.moderation) changes.moderation = moderation.value;
@@ -812,8 +824,8 @@ async function renderSettings(isCurrent) {
     }
     if (changes.season) {
       const ok = await confirmDialog({
-        title: `Mudar para ${SEASON_LABELS[changes.season]}?`,
-        message: 'O site passa a mostrar só as casas desta época. As outras ficam guardadas.',
+        title: changes.season === 'auto' ? 'Voltar ao automático?' : `Mudar para ${SEASON_LABELS[changes.season]}?`,
+        message: 'O site passa a mostrar só as casas da época escolhida. As outras ficam guardadas.',
         confirmLabel: 'Mudar',
       });
       if (!ok) return;
@@ -833,7 +845,7 @@ async function renderSettings(isCurrent) {
 async function endSurge() {
   const ok = await confirmDialog({
     title: 'Desligar a proteção de pico?',
-    message: 'O que for novo volta a ser publicado logo. O que já está à espera continua em Por aprovar.',
+    message: 'O que for novo volta a ser publicado logo. O que já está à espera continua em Por aprovar e publica-se sozinho ao fim de 24 horas.',
     confirmLabel: 'Desligar',
   });
   if (!ok) return;
